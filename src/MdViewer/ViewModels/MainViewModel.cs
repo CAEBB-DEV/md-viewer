@@ -1,12 +1,14 @@
 using System;
 using System.Collections.Generic;
 using System.Collections.ObjectModel;
+using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Threading.Tasks;
 using AvaloniaEdit.Document;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
+using MdViewer.Conversion;
 
 namespace MdViewer.ViewModels;
 
@@ -48,7 +50,7 @@ public partial class MainViewModel : ObservableObject
 
     /// <summary>Texto que se muestra en la vista; se actualiza al salir del modo edición.</summary>
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(NativeMarkdown))]
+    [NotifyPropertyChangedFor(nameof(NativeMarkdown), nameof(TokenSummary))]
     public partial string Markdown { get; set; } = "";
 
     /// <summary>El documento tiene HTML: se muestra con el visor web (si no, con el nativo, que es más rápido).</summary>
@@ -75,6 +77,18 @@ public partial class MainViewModel : ObservableObject
 
     /// <summary>Hay un archivo abierto en modo visualización (muestra la barra de ancho de lectura).</summary>
     public bool IsViewing => FileName is not null && !IsEditing;
+
+    /// <summary>Resumen compacto de tokens estimados y caracteres del documento mostrado.</summary>
+    public string TokenSummary
+    {
+        get
+        {
+            if (FileName is null) return string.Empty;
+            var tokens = TokenEstimator.FormatTokens(TokenEstimator.Estimate(Markdown));
+            var chars = Markdown.Length.ToString("N0", CultureInfo.GetCultureInfo("es"));
+            return $"{tokens} · {chars} caracteres";
+        }
+    }
 
     /// <summary>El documento mostrado tiene cambios sin guardar.</summary>
     [ObservableProperty]
@@ -161,6 +175,30 @@ public partial class MainViewModel : ObservableObject
         Files.Add(node); // no va a explorador.txt hasta que se guarde (ver SaveList)
         Activate(node);
         IsEditing = true;
+    }
+
+    /// <summary>
+    /// Abre un documento Markdown generado en memoria (por ejemplo tras convertir PDF/Office) sin tocar el disco
+    /// hasta que el usuario pulse Guardar.
+    /// </summary>
+    public void OpenGeneratedDocument(string suggestedFileName, string markdownContent)
+    {
+        var baseName = Path.GetFileNameWithoutExtension(suggestedFileName);
+        if (string.IsNullOrWhiteSpace(baseName)) baseName = "Convertido";
+        var candidate = baseName + ".md";
+        var n = 2;
+        while (Files.Any(f => f.IsUntitled && string.Equals(f.Name, candidate, StringComparison.OrdinalIgnoreCase)))
+        {
+            candidate = $"{baseName} ({n}).md";
+            n++;
+        }
+
+        var node = FsNode.Untitled(candidate, markdownContent);
+        node.IsDirty = true;
+        node.Document!.TextChanged += (_, _) => MarkDirty(node);
+        Files.Add(node);
+        Activate(node);
+        IsEditing = false;
     }
 
     /// <summary>Agrega los archivos a "Archivos" y muestra el último.</summary>

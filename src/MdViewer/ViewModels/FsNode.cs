@@ -114,7 +114,8 @@ public partial class FsNode : ObservableObject
     public bool IsUntitled => FullPath.Length == 0;
 
     /// <summary>Documento nuevo sin archivo: se muestra con este nombre hasta que se guarda.</summary>
-    public static FsNode Untitled(string name) => new(name, "", false) { IsRoot = true, Document = new TextDocument() };
+    public static FsNode Untitled(string name, string content = "") =>
+        new(name, "", false) { IsRoot = true, Document = new TextDocument(content) };
 
     /// <summary>Al guardar un documento nuevo: pasa a ser ese archivo.</summary>
     public void AssignPath(string path)

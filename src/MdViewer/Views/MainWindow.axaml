@@ -12,7 +12,8 @@
         Icon="/Assets/app.ico"
         Title="MD Viewer"
         Width="1100" Height="720" MinWidth="360" MinHeight="300"
-        WindowState="Maximized">
+        WindowState="Maximized"
+        DragDrop.AllowDrop="True">
 
     <Design.DataContext>
         <vm:MainViewModel />
@@ -211,8 +212,13 @@
                 <Button Content="☰" Click="TogglePane" ToolTip.Tip="Mostrar/ocultar explorador" />
                 <TextBlock Grid.Column="1" Margin="12,0" VerticalAlignment="Center"
                            Text="{Binding Title}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
-                <!-- Solo iconos: editar, guardar, cerrar documento, tema y acerca de -->
+                <!-- Solo iconos: convertir, editar, guardar, cerrar documento, tema y acerca de -->
                 <StackPanel Grid.Column="2" Classes="toolbar" Orientation="Horizontal" Spacing="6">
+                    <Button Click="OpenConverter"
+                            ToolTip.Tip="Convertir PDF / Office a Markdown (Ctrl+I)"
+                            AutomationProperties.Name="Convertir documentos a Markdown">
+                        <Path Data="M9.5,2 H3.5 A1,1 0 0 0 2.5,3 V13 A1,1 0 0 0 3.5,14 H9.5 M10.5,8 H14.5 M12.5,6 L14.5,8 L12.5,10 M5,6 H8.5 M5,9 H8.5" />
+                    </Button>
                     <ToggleButton IsChecked="{Binding IsEditing}" ToolTip.Tip="Editar" AutomationProperties.Name="Editar"
                                   IsEnabled="{Binding FileName, Converter={x:Static ObjectConverters.IsNotNull}}">
                         <Path Data="M10.5,2.5 L13.5,5.5 L5.5,13.5 L2.5,13.5 L2.5,10.5 Z M8.5,4.5 L11.5,7.5" />
@@ -321,30 +327,40 @@
 
             <!-- Contenido: el visor centra el texto; el editor usa todo el ancho -->
             <DockPanel Margin="0,6,6,6">
-            <!-- Barra inferior: ancho de lectura. Solo en el área del visor y solo al visualizar un archivo -->
+            <!-- Barra inferior: resumen de tokens/copiar y ancho de lectura. Solo en el área del visor -->
             <Border DockPanel.Dock="Bottom" Classes="panel" Margin="0,6,0,0" Padding="10,0"
                     IsVisible="{Binding IsViewing}">
-                <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Spacing="8" TextElement.FontSize="11">
-                    <TextBlock Text="Ancho de lectura" VerticalAlignment="Center" Opacity="0.7" />
-                    <!-- Slider de Fluent a escala 0,75 para que la barra quede baja sin recortarlo -->
-                    <LayoutTransformControl VerticalAlignment="Center">
-                        <LayoutTransformControl.LayoutTransform>
-                            <ScaleTransform ScaleX="0.75" ScaleY="0.75" />
-                        </LayoutTransformControl.LayoutTransform>
-                        <Slider Name="WidthSlider" Width="190" Margin="0,-4"
-                                Minimum="480" Maximum="2400" Value="1000" SmallChange="10" LargeChange="100"
-                                ValueChanged="ViewerWidthChanged" />
-                    </LayoutTransformControl>
-                    <!-- Ancho escrito a mano: se aplica con Enter (Esc o salir sin Enter vuelve al valor actual) -->
-                    <StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
-                        <TextBox Name="WidthBox" Width="58" MinWidth="0" MinHeight="0" Padding="6,2" FontSize="11"
-                                 HorizontalContentAlignment="Right" VerticalContentAlignment="Center"
-                                 AutomationProperties.Name="Ancho de lectura en píxeles"
-                                 ToolTip.Tip="Escribe el ancho (480–2400) y presiona Enter"
-                                 KeyDown="WidthBoxKeyDown" LostFocus="WidthBoxLostFocus" />
-                        <TextBlock Text="px" VerticalAlignment="Center" Opacity="0.7" />
+                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
+                    <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center" TextElement.FontSize="11">
+                        <TextBlock Text="{Binding TokenSummary}" VerticalAlignment="Center" Opacity="0.7"
+                                   TextTrimming="CharacterEllipsis"
+                                   ToolTip.Tip="Estimación aproximada de tokens para modelos de IA" />
+                        <Button Name="CopyMdButton" Content="Copiar MD" Padding="8,2" FontSize="11"
+                                Click="CopyMarkdownClick"
+                                ToolTip.Tip="Copia todo el Markdown al portapapeles para pegarlo en una IA" />
                     </StackPanel>
-                </StackPanel>
+                    <StackPanel Grid.Column="1" Orientation="Horizontal" HorizontalAlignment="Right" Spacing="8" TextElement.FontSize="11">
+                        <TextBlock Text="Ancho de lectura" VerticalAlignment="Center" Opacity="0.7" />
+                        <!-- Slider de Fluent a escala 0,75 para que la barra quede baja sin recortarlo -->
+                        <LayoutTransformControl VerticalAlignment="Center">
+                            <LayoutTransformControl.LayoutTransform>
+                                <ScaleTransform ScaleX="0.75" ScaleY="0.75" />
+                            </LayoutTransformControl.LayoutTransform>
+                            <Slider Name="WidthSlider" Width="190" Margin="0,-4"
+                                    Minimum="480" Maximum="2400" Value="1000" SmallChange="10" LargeChange="100"
+                                    ValueChanged="ViewerWidthChanged" />
+                        </LayoutTransformControl>
+                        <!-- Ancho escrito a mano: se aplica con Enter (Esc o salir sin Enter vuelve al valor actual) -->
+                        <StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
+                            <TextBox Name="WidthBox" Width="58" MinWidth="0" MinHeight="0" Padding="6,2" FontSize="11"
+                                     HorizontalContentAlignment="Right" VerticalContentAlignment="Center"
+                                     AutomationProperties.Name="Ancho de lectura en píxeles"
+                                     ToolTip.Tip="Escribe el ancho (480–2400) y presiona Enter"
+                                     KeyDown="WidthBoxKeyDown" LostFocus="WidthBoxLostFocus" />
+                            <TextBlock Text="px" VerticalAlignment="Center" Opacity="0.7" />
+                        </StackPanel>
+                    </StackPanel>
+                </Grid>
             </Border>
 
             <Border Classes="panel">

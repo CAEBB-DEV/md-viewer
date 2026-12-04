@@ -45,9 +45,18 @@
   elección es automática y ocurre en el mismo panel. Los scripts dentro del documento se bloquean.
 - Imágenes con ruta relativa (`![](docs/captura.png)`) resueltas desde la carpeta del documento.
 - **Ancho de lectura** ajustable desde la barra inferior (480 – 2400 px), con el texto siempre centrado.
+- **Estimación de tokens para IA** y botón **Copiar MD** en la barra inferior para pegar el documento completo al instante.
 - **Selección de texto** como en un editor: arrastrar, doble clic (palabra) y triple clic (párrafo); `Ctrl+C` copia
   también el código en línea y los enlaces.
 - Botón de **copiar** en cada bloque de código.
+
+### Conversor para IA (PDF y Office → Markdown)
+- Convierte archivos **PDF, DOC, DOCX, PPT, PPTX, XLS y XLSX** a Markdown compacto y optimizado para que una IA los
+  lea gastando menos tokens (`Ctrl+I`, botón en la barra superior o arrastrando archivos/carpetas a la ventana).
+- **Optimización automática**: tablas GFM sin relleno ni filas/columnas vacías, eliminación de encabezados/pies de
+  página repetidos y unión de líneas partidas en PDFs, omisión de imágenes redundantes y limpieza de espacios invisibles.
+- Permite guardar el `.md` junto al original, en una carpeta elegida o abrirlo directo en el visor, y copiar el
+  resultado combinado con un clic.
 
 ### Editor
 - Resaltado de sintaxis Markdown y números de línea, a todo el ancho de la ventana.
@@ -80,6 +89,7 @@
 | Acción | Atajo |
 |---|---|
 | Abrir archivos | `Ctrl+O` |
+| Convertir PDF / Office a Markdown | `Ctrl+I` |
 | Crear un archivo nuevo | `Ctrl+N` |
 | Guardar | `Ctrl+S` |
 | Copiar la selección del visor | `Ctrl+C` |
@@ -216,6 +226,7 @@ md-viewer/
 - [Markdig](https://github.com/xoofx/markdig) + [Avalonia WebView](https://docs.avaloniaui.net/) — visor web para
   documentos con HTML (usa el navegador del sistema: WebView2, WebKit o WebKitGTK)
 - [AvaloniaEdit](https://github.com/AvaloniaUI/AvaloniaEdit) + [TextMateSharp](https://github.com/danipen/TextMateSharp) — editor con resaltado de sintaxis
+- [PdfPig](https://github.com/UglyToad/PdfPig), [Open XML SDK](https://github.com/dotnet/Open-XML-SDK), [DocSharp.Binary](https://github.com/manfromarce/DocSharp) y [ExcelDataReader](https://github.com/ExcelDataReader/ExcelDataReader) — conversión 100 % local de PDF, Word, PowerPoint y Excel a Markdown
 - [CommunityToolkit.Mvvm](https://github.com/CommunityToolkit/dotnet) — patrón MVVM
 - [Inno Setup](https://jrsoftware.org/isinfo.php) — instalador de Windows
 

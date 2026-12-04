@@ -2,4 +2,7 @@
   <Folder Name="/src/">
     <Project Path="src/MdViewer/MdViewer.csproj" />
   </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/MdViewer.Tests/MdViewer.Tests.csproj" />
+  </Folder>
 </Solution>

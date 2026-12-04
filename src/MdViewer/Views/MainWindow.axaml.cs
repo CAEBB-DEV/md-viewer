@@ -20,6 +20,7 @@ using Avalonia.Threading;
 using Avalonia.VisualTree;
 using AvaloniaEdit.TextMate;
 using ColorTextBlock.Avalonia;
+using MdViewer.Conversion;
 using MdViewer.ViewModels;
 using TextMateSharp.Grammars;
 
@@ -76,6 +77,13 @@ public partial class MainWindow : Window
             Gesture = new KeyGesture(Key.N, KeyModifiers.Control),
             Command = new RelayCommand(() => CreateFile(null, new RoutedEventArgs())),
         });
+        KeyBindings.Add(new KeyBinding // Ctrl+I: convertir documentos (PDF/Office) a Markdown
+        {
+            Gesture = new KeyGesture(Key.I, KeyModifiers.Control),
+            Command = new RelayCommand(() => OpenConverter(null, new RoutedEventArgs())),
+        });
+        AddHandler(DragDrop.DragOverEvent, MainDragOver);
+        AddHandler(DragDrop.DropEvent, MainDrop);
         foreach (var tree in new[] { FilesTree, FoldersTree })
         {
             tree.AddHandler(TappedEvent, ExplorerTapped);
@@ -209,6 +217,73 @@ public partial class MainWindow : Window
     void TogglePane(object? sender, RoutedEventArgs e) => Split.IsPaneOpen = !Split.IsPaneOpen;
 
     async void ShowAbout(object? sender, RoutedEventArgs e) => await new AboutWindow().ShowDialog(this);
+
+    void OpenConverter(object? sender, RoutedEventArgs e) => _ = OpenConverterAsync();
+
+    async Task OpenConverterAsync(IEnumerable<string>? initialPaths = null)
+    {
+        var convertVm = new ConvertViewModel
+        {
+            OpenSavedFile = path => Dispatcher.UIThread.Post(() => Vm.OpenFiles([path])),
+            OpenGeneratedMarkdown = (name, md) => Dispatcher.UIThread.Post(() => Vm.OpenGeneratedDocument(name, md)),
+        };
+
+        if (initialPaths is not null)
+        {
+            convertVm.AddPaths(initialPaths);
+        }
+
+        var dialog = new ConvertWindow { DataContext = convertVm };
+        await dialog.ShowDialog(this);
+    }
+
+    async void CopyMarkdownClick(object? sender, RoutedEventArgs e)
+    {
+        if (Clipboard is null || string.IsNullOrEmpty(Vm.Markdown)) return;
+        await Clipboard.SetTextAsync(Vm.Markdown);
+        CopyMdButton.Content = "¡Copiado!";
+        await Task.Delay(1200);
+        CopyMdButton.Content = "Copiar MD";
+    }
+
+    void MainDragOver(object? sender, DragEventArgs e)
+    {
+        e.DragEffects = e.DataTransfer.Contains(DataFormat.File)
+            ? DragDropEffects.Copy
+            : DragDropEffects.None;
+    }
+
+    void MainDrop(object? sender, DragEventArgs e)
+    {
+        if (!e.DataTransfer.Contains(DataFormat.File)) return;
+        var items = e.DataTransfer.TryGetFiles();
+        if (items is null) return;
+
+        var mdFiles = new List<string>();
+        var convertible = new List<string>();
+
+        foreach (var path in items.Select(f => f.TryGetLocalPath()).OfType<string>())
+        {
+            if (Directory.Exists(path) || DocumentConverterService.IsSupported(path))
+            {
+                convertible.Add(path);
+            }
+            else if (IOPath.GetExtension(path).Equals(".md", StringComparison.OrdinalIgnoreCase))
+            {
+                mdFiles.Add(path);
+            }
+        }
+
+        if (mdFiles.Count > 0)
+        {
+            Vm.OpenFiles(mdFiles);
+        }
+
+        if (convertible.Count > 0)
+        {
+            _ = OpenConverterAsync(convertible);
+        }
+    }
 
     async void AddFolder(object? sender, RoutedEventArgs e)
     {
