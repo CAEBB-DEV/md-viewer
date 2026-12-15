@@ -1,4 +1,5 @@
 using System.IO;
+using System.Linq;
 using System.Threading.Tasks;
 using DocumentFormat.OpenXml;
 using DocumentFormat.OpenXml.Packaging;
@@ -11,22 +12,28 @@ namespace MdViewer.Tests;
 public sealed class ViewModelIntegrationTests
 {
     [Fact]
-    public void MainViewModel_OpenGeneratedDocument_SetsDirtyAndUpdatesTokenSummary()
+    public void MainViewModel_IsConverterOpen_HidesViewerEmptyStateAndEditor()
     {
         var vm = new MainViewModel();
-        vm.OpenGeneratedDocument("informe.pdf", "# Título\n\nContenido optimizado para IA.");
+        Assert.True(vm.ShowEmptyState);
+        Assert.False(vm.ShowNativeViewer);
+        Assert.False(vm.ShowEditor);
 
-        Assert.Equal("informe.md", vm.FileName);
-        Assert.True(vm.IsDirty);
-        Assert.False(vm.IsEditing);
-        Assert.True(vm.IsViewing);
-        Assert.Contains("tokens", vm.TokenSummary);
-        Assert.Contains("caracteres", vm.TokenSummary);
-        Assert.Contains(vm.Files, f => f.Name == "informe.md" && f.IsUntitled);
+        vm.IsConverterOpen = true;
+        Assert.Equal("Convertir a Markdown", vm.Title);
+        Assert.False(vm.ShowEmptyState);
+        Assert.False(vm.ShowNativeViewer);
+        Assert.False(vm.ShowWebViewer);
+        Assert.False(vm.ShowEditor);
+        Assert.False(vm.IsViewing);
+
+        vm.IsConverterOpen = false;
+        Assert.True(vm.ShowEmptyState);
+        Assert.Equal("MD Viewer", vm.Title);
     }
 
     [Fact]
-    public async Task ConvertViewModel_ConvertsFilesAndBuildsCombinedMarkdown()
+    public async Task MainViewModel_InlineConverter_ConvertsInMemoryAndOpensDirectlyInMainPanel()
     {
         using var tmp = new TempDir();
         var docx1 = tmp.FilePath("uno.docx");
@@ -34,27 +41,55 @@ public sealed class ViewModelIntegrationTests
         CreateSimpleDocx(docx1, "Primer documento.");
         CreateSimpleDocx(docx2, "Segundo documento.");
 
-        var vm = new ConvertViewModel
-        {
-            OpenInViewerOnly = true,
-            OpenWhenDone = false,
-        };
+        var vm = new MainViewModel { IsConverterOpen = true };
+        var initialFiles = vm.Files.Count;
+        var added = vm.Converter.AddPaths([docx1, docx2, docx1]);
 
-        var added = vm.AddPaths([docx1, docx2, docx1]);
         Assert.Equal(2, added);
-        Assert.True(vm.CanConvert);
+        Assert.True(vm.Converter.CanConvert);
 
-        await vm.ConvertAllCommand.ExecuteAsync(null);
+        await vm.Converter.ConvertAllCommand.ExecuteAsync(null);
 
-        Assert.True(vm.HasConvertedItems);
-        Assert.All(vm.Items, i => Assert.Equal(ConvertFileStatus.Done, i.Status));
-        Assert.All(vm.Items, i => Assert.Null(i.OutputPath));
+        // No escribe ningún .md al disco ni pide destino
+        Assert.False(File.Exists(tmp.FilePath("uno.md")));
+        Assert.False(File.Exists(tmp.FilePath("dos.md")));
 
-        var combined = vm.BuildCombinedMarkdown();
-        Assert.Contains("# uno.docx", combined);
-        Assert.Contains("Primer documento.", combined);
-        Assert.Contains("# dos.docx", combined);
-        Assert.Contains("Segundo documento.", combined);
+        // Cierra el panel conversor, limpia la cola y abre ambos documentos listos para editar o guardar
+        Assert.False(vm.IsConverterOpen);
+        Assert.Empty(vm.Converter.Items);
+        Assert.Equal(initialFiles + 2, vm.Files.Count);
+        Assert.Contains(vm.Files, f => f.Name == "uno.md" && f.IsUntitled && f.IsDirty);
+        Assert.Contains(vm.Files, f => f.Name == "dos.md" && f.IsUntitled && f.IsDirty);
+
+        Assert.Equal("dos.md", vm.FileName);
+        Assert.Equal("Segundo documento.", vm.Markdown);
+        Assert.True(vm.IsViewing);
+        Assert.True(vm.IsDirty);
+        Assert.True(vm.CanSave);
+        Assert.Contains("tokens", vm.TokenSummary);
+
+        // El usuario puede pasar directo a editar el resultado
+        vm.IsEditing = true;
+        Assert.True(vm.ShowEditor);
+        Assert.False(vm.IsViewing);
+    }
+
+    [Fact]
+    public async Task MainViewModel_InlineConverter_KeepsPanelOpenWhenAllFilesFail()
+    {
+        using var tmp = new TempDir();
+        var badDoc = tmp.FilePath("corrupto.doc");
+        File.WriteAllBytes(badDoc, [0x01, 0x02, 0x03, 0x04]);
+
+        var vm = new MainViewModel { IsConverterOpen = true };
+        vm.Converter.AddPaths([badDoc]);
+
+        await vm.Converter.ConvertAllCommand.ExecuteAsync(null);
+
+        Assert.True(vm.IsConverterOpen);
+        Assert.Single(vm.Converter.Items);
+        Assert.True(vm.Converter.Items[0].IsError);
+        Assert.False(string.IsNullOrWhiteSpace(vm.Error));
     }
 
     static void CreateSimpleDocx(string path, string text)

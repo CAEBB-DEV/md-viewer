@@ -77,11 +77,22 @@ public partial class MainWindow : Window
             Gesture = new KeyGesture(Key.N, KeyModifiers.Control),
             Command = new RelayCommand(() => CreateFile(null, new RoutedEventArgs())),
         });
-        KeyBindings.Add(new KeyBinding // Ctrl+I: convertir documentos (PDF/Office) a Markdown
+        KeyBindings.Add(new KeyBinding // Ctrl+I: abrir/cerrar conversor integrado (PDF/Office a Markdown)
         {
             Gesture = new KeyGesture(Key.I, KeyModifiers.Control),
-            Command = new RelayCommand(() => OpenConverter(null, new RoutedEventArgs())),
+            Command = new RelayCommand(() =>
+            {
+                if (!Vm.Converter.IsConverting) Vm.IsConverterOpen = !Vm.IsConverterOpen;
+            }),
         });
+        KeyDown += (_, e) =>
+        {
+            if (e.Key == Key.Escape && Vm.IsConverterOpen && !Vm.Converter.IsConverting)
+            {
+                Vm.IsConverterOpen = false;
+                e.Handled = true;
+            }
+        };
         AddHandler(DragDrop.DragOverEvent, MainDragOver);
         AddHandler(DragDrop.DropEvent, MainDrop);
         foreach (var tree in new[] { FilesTree, FoldersTree })
@@ -218,23 +229,44 @@ public partial class MainWindow : Window
 
     async void ShowAbout(object? sender, RoutedEventArgs e) => await new AboutWindow().ShowDialog(this);
 
-    void OpenConverter(object? sender, RoutedEventArgs e) => _ = OpenConverterAsync();
-
-    async Task OpenConverterAsync(IEnumerable<string>? initialPaths = null)
+    void CloseConverterClick(object? sender, RoutedEventArgs e)
     {
-        var convertVm = new ConvertViewModel
-        {
-            OpenSavedFile = path => Dispatcher.UIThread.Post(() => Vm.OpenFiles([path])),
-            OpenGeneratedMarkdown = (name, md) => Dispatcher.UIThread.Post(() => Vm.OpenGeneratedDocument(name, md)),
-        };
+        if (!Vm.Converter.IsConverting) Vm.IsConverterOpen = false;
+    }
 
-        if (initialPaths is not null)
-        {
-            convertVm.AddPaths(initialPaths);
-        }
+    void CancelConvertClick(object? sender, RoutedEventArgs e) => Vm.Converter.CancelConversion();
 
-        var dialog = new ConvertWindow { DataContext = convertVm };
-        await dialog.ShowDialog(this);
+    async void PickConvertFilesClick(object? sender, RoutedEventArgs e)
+    {
+        var files = await StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions
+        {
+            Title = "Seleccionar documentos para convertir a Markdown",
+            AllowMultiple = true,
+            FileTypeFilter =
+            [
+                new FilePickerFileType("Documentos compatibles")
+                {
+                    Patterns = ["*.pdf", "*.doc", "*.docx", "*.ppt", "*.pptx", "*.xls", "*.xlsx"]
+                },
+                new FilePickerFileType("PDF") { Patterns = ["*.pdf"] },
+                new FilePickerFileType("Word") { Patterns = ["*.doc", "*.docx"] },
+                new FilePickerFileType("PowerPoint") { Patterns = ["*.ppt", "*.pptx"] },
+                new FilePickerFileType("Excel") { Patterns = ["*.xls", "*.xlsx"] },
+            ],
+        });
+
+        Vm.Converter.AddPaths(files.Select(f => f.TryGetLocalPath()).OfType<string>());
+    }
+
+    async void PickConvertFolderClick(object? sender, RoutedEventArgs e)
+    {
+        var folders = await StorageProvider.OpenFolderPickerAsync(new FolderPickerOpenOptions
+        {
+            Title = "Seleccionar carpeta con documentos",
+            AllowMultiple = true,
+        });
+
+        Vm.Converter.AddPaths(folders.Select(f => f.TryGetLocalPath()).OfType<string>());
     }
 
     async void CopyMarkdownClick(object? sender, RoutedEventArgs e)
@@ -281,7 +313,8 @@ public partial class MainWindow : Window
 
         if (convertible.Count > 0)
         {
-            _ = OpenConverterAsync(convertible);
+            Vm.Converter.AddPaths(convertible);
+            Vm.IsConverterOpen = true;
         }
     }
 
@@ -395,10 +428,16 @@ public partial class MainWindow : Window
 
     void ExplorerTapped(object? sender, TappedEventArgs e)
     {
-        if (ExplorerNodeAt(e) is not { IsFolder: true } folder) return;
-        folder.IsExpanded = !folder.IsExpanded;
-        _lastTappedFolder = folder;
-        _lastTappedExpanded = folder.IsExpanded;
+        var node = ExplorerNodeAt(e);
+        if (node is null) return;
+        if (!node.IsFolder)
+        {
+            if (Vm.IsConverterOpen) Vm.IsConverterOpen = false;
+            return;
+        }
+        node.IsExpanded = !node.IsExpanded;
+        _lastTappedFolder = node;
+        _lastTappedExpanded = node.IsExpanded;
     }
 
     // Doble clic en un archivo: deja de ser vista previa y pasa a Archivos.

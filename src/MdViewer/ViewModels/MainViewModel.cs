@@ -68,15 +68,25 @@ public partial class MainViewModel : ObservableObject
     /// <summary>Contenido del visor nativo: vacío si el documento va al visor web, para no procesarlo dos veces.</summary>
     public string NativeMarkdown => UsesHtml ? "" : Markdown;
 
-    public bool ShowNativeViewer => FileName is not null && !IsEditing && !UsesHtml;
-    public bool ShowWebViewer => FileName is not null && !IsEditing && UsesHtml;
+    /// <summary>Panel conversor integrado visible en el área principal.</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(Title), nameof(IsViewing), nameof(ShowEmptyState), nameof(ShowNativeViewer), nameof(ShowWebViewer), nameof(ShowEditor))]
+    public partial bool IsConverterOpen { get; set; }
+
+    /// <summary>Conversor en línea de PDF/Office a Markdown.</summary>
+    public ConvertViewModel Converter { get; } = new();
+
+    public bool ShowEmptyState => !IsConverterOpen && FileName is null;
+    public bool ShowNativeViewer => !IsConverterOpen && FileName is not null && !IsEditing && !UsesHtml;
+    public bool ShowWebViewer => !IsConverterOpen && FileName is not null && !IsEditing && UsesHtml;
+    public bool ShowEditor => !IsConverterOpen && FileName is not null && IsEditing;
 
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(IsViewing), nameof(ShowNativeViewer), nameof(ShowWebViewer))]
+    [NotifyPropertyChangedFor(nameof(IsViewing), nameof(ShowNativeViewer), nameof(ShowWebViewer), nameof(ShowEditor))]
     public partial bool IsEditing { get; set; }
 
     /// <summary>Hay un archivo abierto en modo visualización (muestra la barra de ancho de lectura).</summary>
-    public bool IsViewing => FileName is not null && !IsEditing;
+    public bool IsViewing => !IsConverterOpen && FileName is not null && !IsEditing;
 
     /// <summary>Resumen compacto de tokens estimados y caracteres del documento mostrado.</summary>
     public string TokenSummary
@@ -103,7 +113,7 @@ public partial class MainViewModel : ObservableObject
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(Title))]
     [NotifyPropertyChangedFor(nameof(IsViewing))]
-    [NotifyPropertyChangedFor(nameof(ShowNativeViewer), nameof(ShowWebViewer))]
+    [NotifyPropertyChangedFor(nameof(ShowEmptyState), nameof(ShowNativeViewer), nameof(ShowWebViewer), nameof(ShowEditor))]
     public partial string? FileName { get; set; }
 
     /// <summary>Carpeta del archivo abierto: base para las imágenes con ruta relativa (logo.png, docs/captura.png).</summary>
@@ -112,13 +122,22 @@ public partial class MainViewModel : ObservableObject
     [ObservableProperty]
     public partial string? Error { get; set; }
 
-    public string Title => FileName is null ? "MD Viewer" : FileName + (IsDirty ? " •" : "");
+    public string Title => IsConverterOpen
+        ? "Convertir a Markdown"
+        : FileName is null ? "MD Viewer" : FileName + (IsDirty ? " •" : "");
 
     /// <summary>Algún archivo abierto tiene cambios sin guardar (se pregunta al cerrar la app).</summary>
     public bool HasUnsaved => Files.Any(f => f.IsDirty);
 
     public MainViewModel()
     {
+        Converter.OnFileConverted = (fileName, markdown, _) => OpenGeneratedDocument(fileName, markdown);
+        Converter.OnBatchFinished = (convertedCount, notices) =>
+        {
+            if (convertedCount > 0) IsConverterOpen = false;
+            if (notices.Count > 0) Error = string.Join(" ", notices);
+        };
+
         try
         {
             if (File.Exists(ListPath))
@@ -244,6 +263,7 @@ public partial class MainViewModel : ObservableObject
     /// <summary>Muestra el archivo. Devuelve false si no se pudo leer.</summary>
     bool Activate(FsNode node)
     {
+        IsConverterOpen = false;
         if (node != _active)
         {
             if (!Load(node)) return false;
@@ -438,6 +458,7 @@ public partial class MainViewModel : ObservableObject
     partial void OnIsEditingChanged(bool value)
     {
         if (_active is null) return;
+        IsConverterOpen = false;
         _active.IsEditing = value;
         if (value)
         {

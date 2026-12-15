@@ -53,10 +53,11 @@
 ### Conversor para IA (PDF y Office → Markdown)
 - Convierte archivos **PDF, DOC, DOCX, PPT, PPTX, XLS y XLSX** a Markdown compacto y optimizado para que una IA los
   lea gastando menos tokens (`Ctrl+I`, botón en la barra superior o arrastrando archivos/carpetas a la ventana).
+- **Integrado en el panel principal**: al pulsar **Convertir**, el Markdown generado aparece de inmediato en el visor
+  principal listo para leer, copiar, editar o guardar con `Ctrl+S` si deseas conservarlo en disco (sin ventanas extra ni
+  pasos obligatorios de destino).
 - **Optimización automática**: tablas GFM sin relleno ni filas/columnas vacías, eliminación de encabezados/pies de
   página repetidos y unión de líneas partidas en PDFs, omisión de imágenes redundantes y limpieza de espacios invisibles.
-- Permite guardar el `.md` junto al original, en una carpeta elegida o abrirlo directo en el visor, y copiar el
-  resultado combinado con un clic.
 
 ### Editor
 - Resaltado de sintaxis Markdown y números de línea, a todo el ancho de la ventana.
