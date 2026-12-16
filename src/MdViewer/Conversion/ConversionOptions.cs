@@ -19,7 +19,4 @@ public sealed record ConversionOptions
 
     /// <summary>Compacta saltos de línea, espacios redundantes, caracteres invisibles y omite hojas/diapositivas vacías.</summary>
     public bool CompactWhitespace { get; init; } = true;
-
-    /// <summary>Agrega un encabezado `# nombre_archivo` si el documento no comienza con título.</summary>
-    public bool IncludeSourceHeader { get; init; } = false;
 }

@@ -82,9 +82,14 @@ details > summary { cursor: pointer; }
 .markdown-alert-warning { border-left-color: var(--warning); } .markdown-alert-warning .markdown-alert-title { color: var(--warning); }
 .markdown-alert-caution { border-left-color: var(--caution); } .markdown-alert-caution .markdown-alert-title { color: var(--caution); }
 
-/* Botón de copiar en bloques de código (lo agrega el script) */
-pre .copy { position: absolute; top: 8px; right: 8px; width: 28px; height: 28px; padding: 5px; cursor: pointer;
-            opacity: 0; color: var(--muted); background: var(--bg); border: 1px solid var(--border); border-radius: 6px; }
-pre:hover .copy { opacity: 1; }
-pre .copy:hover { color: var(--fg); }
-pre .copy svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.4; stroke-linecap: round; }
+/* Botón de copiar en bloques de código: fijo en pantalla al desplazarse por bloques largos */
+.code-block { position: relative; margin: 0 0 16px; }
+.code-block pre { margin: 0; }
+.code-toolbar { position: sticky; top: 0; z-index: 2; height: 44px; margin-bottom: -44px; padding: 8px 8px 8px 0;
+                box-sizing: border-box; display: flex; justify-content: flex-end; pointer-events: none; }
+.code-toolbar .copy { pointer-events: auto; width: 28px; height: 28px; padding: 5px; cursor: pointer; opacity: 0;
+                      transition: opacity .12s; color: var(--muted); background: var(--bg);
+                      border: 1px solid var(--border); border-radius: 6px; }
+.code-block:hover .copy, .code-block .copy:focus-visible { opacity: 1; }
+.code-toolbar .copy:hover { color: var(--fg); }
+.code-toolbar .copy svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.4; stroke-linecap: round; }

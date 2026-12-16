@@ -50,6 +50,16 @@ public sealed class PowerPointConverterTests
         var md = PptConverter.Convert(pptxAsPpt, new ConversionOptions(), warnings);
         Assert.Contains("Resumen Ejecutivo", md);
 
+        var ppsxPath = tmp.FilePath("presentacion.ppsx");
+        CreateSamplePptx(ppsxPath);
+        var mdPpsx = PptxConverter.Convert(ppsxPath, new ConversionOptions(), warnings);
+        Assert.Contains("Resumen Ejecutivo", mdPpsx);
+
+        var ppsRenamed = tmp.FilePath("presentacion.pps");
+        CreateSamplePptx(ppsRenamed);
+        var mdPps = PptConverter.Convert(ppsRenamed, new ConversionOptions(), warnings);
+        Assert.Contains("Resumen Ejecutivo", mdPps);
+
         var invalidPpt = tmp.FilePath("invalido.ppt");
         File.WriteAllBytes(invalidPpt, [0x10, 0x20, 0x30, 0x40]);
         var ex = Assert.Throws<InvalidOperationException>(() => PptConverter.Convert(invalidPpt, new ConversionOptions(), warnings));

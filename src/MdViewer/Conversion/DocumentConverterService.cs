@@ -9,7 +9,7 @@ using System.Threading.Tasks;
 namespace MdViewer.Conversion;
 
 /// <summary>
-/// Fachada única para convertir documentos PDF y Office (.doc, .docx, .ppt, .pptx, .xls, .xlsx) a Markdown optimizado para IA.
+/// Fachada única para convertir documentos (PDF, Office, OpenDocument, RTF, CSV, HTML, JSON y XML) a Markdown optimizado para IA.
 /// </summary>
 public static class DocumentConverterService
 {
@@ -19,7 +19,13 @@ public static class DocumentConverterService
     }
 
     public static readonly IReadOnlyList<string> SupportedExtensions =
-        [".pdf", ".doc", ".docx", ".ppt", ".pptx", ".xls", ".xlsx"];
+    [
+        ".pdf",
+        ".doc", ".docx", ".rtf", ".odt",
+        ".ppt", ".pptx", ".pps", ".ppsx", ".odp",
+        ".xls", ".xlsx", ".xlsm", ".csv", ".ods",
+        ".html", ".htm", ".json", ".xml",
+    ];
 
     static readonly HashSet<string> ExtensionSet = new(SupportedExtensions, StringComparer.OrdinalIgnoreCase);
 
@@ -111,7 +117,6 @@ public static class DocumentConverterService
             throw new NotSupportedException($"Formato no soportado: {ext}");
         }
 
-        var sourceBytes = new FileInfo(fullPath).Length;
         var warnings = new List<string>();
 
         var rawMarkdown = ext switch
@@ -119,49 +124,23 @@ public static class DocumentConverterService
             ".pdf" => PdfConverter.Convert(fullPath, options, warnings),
             ".docx" => DocxConverter.Convert(fullPath, options, warnings),
             ".doc" => DocConverter.Convert(fullPath, options, warnings),
-            ".pptx" => PptxConverter.Convert(fullPath, options, warnings),
-            ".ppt" => PptConverter.Convert(fullPath, options, warnings),
-            ".xls" or ".xlsx" => SpreadsheetConverter.Convert(fullPath, options, warnings),
+            ".rtf" => RtfConverter.Convert(fullPath, options, warnings),
+            ".odt" => OpenDocumentConverter.ConvertOdt(fullPath, options, warnings),
+            ".pptx" or ".ppsx" => PptxConverter.Convert(fullPath, options, warnings),
+            ".ppt" or ".pps" => PptConverter.Convert(fullPath, options, warnings),
+            ".odp" => OpenDocumentConverter.ConvertOdp(fullPath, options, warnings),
+            ".xls" or ".xlsx" or ".xlsm" => SpreadsheetConverter.Convert(fullPath, options, warnings),
+            ".csv" => SpreadsheetConverter.ConvertCsv(fullPath, options, warnings),
+            ".ods" => OpenDocumentConverter.ConvertOds(fullPath, options, warnings),
+            ".html" or ".htm" => HtmlConverter.Convert(fullPath, options, warnings),
+            ".json" => StructuredDataConverter.ConvertJson(fullPath, options, warnings),
+            ".xml" => StructuredDataConverter.ConvertXml(fullPath, options, warnings),
             _ => throw new NotSupportedException($"Formato no soportado: {ext}"),
         };
 
         ct.ThrowIfCancellationRequested();
 
         var clean = MarkdownCleaner.Clean(rawMarkdown, options);
-
-        if (options.IncludeSourceHeader && clean.Length > 0 && !clean.StartsWith("# ", StringComparison.Ordinal))
-        {
-            clean = $"# {Path.GetFileNameWithoutExtension(fullPath)}\n\n{clean}";
-        }
-
-        var mdBytes = TokenEstimator.Utf8ByteCount(clean);
-        var tokens = TokenEstimator.Estimate(clean);
-
-        return new ConversionResult(fullPath, clean, sourceBytes, mdBytes, tokens, warnings);
-    }
-
-    /// <summary>
-    /// Calcula la ruta de salida .md junto al original o en la carpeta elegida, evitando colisiones si overwrite es false.
-    /// </summary>
-    public static string ResolveOutputPath(string sourcePath, string? outputFolder, bool overwrite)
-    {
-        var dir = string.IsNullOrWhiteSpace(outputFolder)
-            ? Path.GetDirectoryName(Path.GetFullPath(sourcePath))!
-            : Path.GetFullPath(outputFolder);
-        var baseName = Path.GetFileNameWithoutExtension(sourcePath);
-        var candidate = Path.Combine(dir, baseName + ".md");
-
-        if (overwrite || !File.Exists(candidate))
-        {
-            return candidate;
-        }
-
-        var n = 2;
-        while (true)
-        {
-            var numbered = Path.Combine(dir, $"{baseName} ({n}).md");
-            if (!File.Exists(numbered)) return numbered;
-            n++;
-        }
+        return new ConversionResult(fullPath, clean, warnings);
     }
 }

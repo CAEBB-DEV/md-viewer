@@ -4,7 +4,6 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Threading.Tasks;
-using AvaloniaEdit.Document;
 using CommunityToolkit.Mvvm.ComponentModel;
 
 namespace MdViewer.ViewModels;
@@ -100,8 +99,11 @@ public partial class FsNode : ObservableObject
 
     // ---------- Solo archivos abiertos (panel "Archivos" o vista previa): cada uno guarda su propio estado ----------
 
-    /// <summary>Texto en memoria (con su historial de deshacer); null hasta que se abre por primera vez.</summary>
-    public TextDocument? Document { get; set; }
+    /// <summary>Texto actual en memoria; null hasta que se abre por primera vez.</summary>
+    public string? Content { get; set; }
+
+    /// <summary>Instancia de TextDocument (de AvaloniaEdit) creada bajo demanda al editar, conservando su historial.</summary>
+    public object? EditorDocument { get; set; }
 
     /// <summary>Tiene cambios sin guardar: el panel "Archivos" lo marca con ●.</summary>
     [ObservableProperty]
@@ -115,7 +117,7 @@ public partial class FsNode : ObservableObject
 
     /// <summary>Documento nuevo sin archivo: se muestra con este nombre hasta que se guarda.</summary>
     public static FsNode Untitled(string name, string content = "") =>
-        new(name, "", false) { IsRoot = true, Document = new TextDocument(content) };
+        new(name, "", false) { IsRoot = true, Content = content };
 
     /// <summary>Al guardar un documento nuevo: pasa a ser ese archivo.</summary>
     public void AssignPath(string path)
@@ -128,9 +130,12 @@ public partial class FsNode : ObservableObject
     }
 
     /// <summary>Nodo raíz para una ruta agregada por el usuario (carpeta o archivo).</summary>
-    public static FsNode FromPath(string path)
+    public static FsNode FromPath(string path) => FromKnownType(path, Directory.Exists(path));
+
+    /// <summary>Nodo raíz cuando ya se conoce en segundo plano si la ruta es carpeta.</summary>
+    public static FsNode FromKnownType(string path, bool isFolder)
     {
         var name = Path.GetFileName(Path.TrimEndingDirectorySeparator(path));
-        return new FsNode(name.Length > 0 ? name : path, path, Directory.Exists(path)) { IsRoot = true };
+        return new FsNode(name.Length > 0 ? name : path, path, isFolder) { IsRoot = true };
     }
 }

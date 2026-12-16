@@ -1,0 +1,134 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:MdViewer.ViewModels"
+             x:Class="MdViewer.Views.ConverterPanel"
+             x:DataType="vm:MainViewModel">
+
+    <UserControl.Styles>
+        <Style Selector="Border.panel">
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="BorderBrush" Value="{DynamicResource LineBrush}" />
+            <Setter Property="CornerRadius" Value="6" />
+            <Setter Property="ClipToBounds" Value="True" />
+        </Style>
+        <Style Selector="Border.badge">
+            <Setter Property="Background" Value="{DynamicResource KeyCapBrush}" />
+            <Setter Property="BorderBrush" Value="{DynamicResource LineBrush}" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="CornerRadius" Value="4" />
+            <Setter Property="Padding" Value="6,2" />
+            <Setter Property="MinWidth" Value="46" />
+            <Setter Property="VerticalAlignment" Value="Center" />
+        </Style>
+        <Style Selector="TextBlock.error">
+            <Setter Property="Foreground" Value="#E5484D" />
+        </Style>
+    </UserControl.Styles>
+
+    <Grid MaxWidth="740" Margin="24" RowDefinitions="Auto,*,Auto,Auto" RowSpacing="12">
+        <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
+            <StackPanel Spacing="2">
+                <TextBlock Text="Convertir documentos a Markdown" FontSize="20" FontWeight="SemiBold" />
+                <TextBlock Text="PDF, Office (Word, PowerPoint, Excel), OpenDocument, RTF, CSV, HTML, JSON y XML — salida compacta lista para editar o guardar"
+                           FontSize="12" Opacity="0.7" TextWrapping="Wrap" />
+            </StackPanel>
+            <Button Grid.Column="1" Content="Volver" Padding="10,4" FontSize="12" VerticalAlignment="Center"
+                    Click="CloseConverterClick" IsEnabled="{Binding !Converter.IsConverting}" />
+        </Grid>
+
+        <Border Grid.Row="1" Classes="panel">
+            <Panel>
+                <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center" Spacing="12" Margin="24"
+                            IsVisible="{Binding !Converter.HasItems}">
+                    <TextBlock Text="Arrastra archivos o carpetas aquí" FontSize="16" FontWeight="SemiBold"
+                               HorizontalAlignment="Center" />
+                    <TextBlock Text="Formatos admitidos: .pdf, .doc, .docx, .rtf, .odt, .ppt, .pptx, .pps, .ppsx, .odp, .xls, .xlsx, .xlsm, .csv, .ods, .html, .htm, .json, .xml"
+                               FontSize="12" Opacity="0.65" HorizontalAlignment="Center" TextWrapping="Wrap" />
+                    <StackPanel Orientation="Horizontal" Spacing="8" HorizontalAlignment="Center" Margin="0,4,0,0">
+                        <Button Content="+ Seleccionar archivos" Padding="12,6" Click="PickConvertFilesClick"
+                                IsEnabled="{Binding !Converter.IsConverting}" />
+                        <Button Content="+ Agregar carpeta" Padding="12,6" Click="PickConvertFolderClick"
+                                IsEnabled="{Binding !Converter.IsConverting}" />
+                    </StackPanel>
+                </StackPanel>
+
+                <DockPanel IsVisible="{Binding Converter.HasItems}">
+                    <Border DockPanel.Dock="Top" Padding="10,6" BorderThickness="0,0,0,1"
+                            BorderBrush="{DynamicResource LineBrush}">
+                        <StackPanel Orientation="Horizontal" Spacing="6" HorizontalAlignment="Right">
+                            <Button Content="+ Archivos" FontSize="12" Padding="8,3" Click="PickConvertFilesClick"
+                                    IsEnabled="{Binding !Converter.IsConverting}" />
+                            <Button Content="+ Carpeta" FontSize="12" Padding="8,3" Click="PickConvertFolderClick"
+                                    IsEnabled="{Binding !Converter.IsConverting}" />
+                            <Button Content="Limpiar" FontSize="12" Padding="8,3"
+                                    Command="{Binding Converter.ClearAllCommand}"
+                                    IsEnabled="{Binding !Converter.IsConverting}" />
+                        </StackPanel>
+                    </Border>
+                    <ScrollViewer>
+                        <ItemsControl ItemsSource="{Binding Converter.Items}" Margin="8">
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate x:DataType="vm:ConvertFileItem">
+                                    <Border Padding="8,6" Margin="0,2" CornerRadius="4"
+                                            BorderThickness="0,0,0,1" BorderBrush="{DynamicResource LineBrush}">
+                                        <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="10">
+                                            <Border Classes="badge">
+                                                <TextBlock Text="{Binding FormatBadge}" FontSize="11" FontWeight="SemiBold"
+                                                           HorizontalAlignment="Center" />
+                                            </Border>
+                                            <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="1">
+                                                <TextBlock Text="{Binding FileName}" FontWeight="SemiBold"
+                                                           TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding SourcePath}" />
+                                                <StackPanel Orientation="Horizontal" Spacing="8">
+                                                    <TextBlock Text="{Binding SourceSizeText}" FontSize="11" Opacity="0.65" />
+                                                    <TextBlock Text="·" FontSize="11" Opacity="0.5" />
+                                                    <TextBlock Text="{Binding StatusText}" FontSize="11"
+                                                               Classes.error="{Binding IsError}"
+                                                               Opacity="0.85" TextTrimming="CharacterEllipsis"
+                                                               ToolTip.Tip="{Binding ErrorMessage}" />
+                                                </StackPanel>
+                                            </StackPanel>
+                                            <Button Grid.Column="2" Content="✕" Padding="6,2" FontSize="12"
+                                                    Background="Transparent"
+                                                    Command="{Binding $parent[UserControl].((vm:MainViewModel)DataContext).Converter.RemoveItemCommand}"
+                                                    CommandParameter="{Binding}"
+                                                    IsEnabled="{Binding !$parent[UserControl].((vm:MainViewModel)DataContext).Converter.IsConverting}"
+                                                    ToolTip.Tip="Quitar de la cola" />
+                                        </Grid>
+                                    </Border>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                    </ScrollViewer>
+                </DockPanel>
+            </Panel>
+        </Border>
+
+        <StackPanel Grid.Row="2" Spacing="4">
+            <CheckBox Content="Modo compacto para IA (tablas densas, sin ruido PDF ni imágenes)"
+                      IsChecked="{Binding Converter.CompactForAi}"
+                      IsEnabled="{Binding !Converter.IsConverting}" />
+            <CheckBox Content="Incluir notas del presentador (PPT / PPTX / PPS / PPSX / ODP)"
+                      IsChecked="{Binding Converter.IncludeSlideNotes}"
+                      IsEnabled="{Binding !Converter.IsConverting}" />
+        </StackPanel>
+
+        <Grid Grid.Row="3" ColumnDefinitions="*,Auto" ColumnSpacing="12">
+            <StackPanel VerticalAlignment="Center" Spacing="4">
+                <ProgressBar Minimum="0" Maximum="{Binding Converter.ProgressMax}"
+                             Value="{Binding Converter.ProgressValue}"
+                             Height="6" IsVisible="{Binding Converter.IsConverting}" />
+                <TextBlock Text="{Binding Converter.SummaryText}" FontSize="12" Opacity="0.8"
+                           TextTrimming="CharacterEllipsis" />
+            </StackPanel>
+            <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                <Button Content="Cancelar" Padding="12,6" Click="CancelConvertClick"
+                        IsVisible="{Binding Converter.IsConverting}" />
+                <Button Classes="accent" Content="Convertir" Padding="16,6" MinWidth="104"
+                        HorizontalContentAlignment="Center"
+                        Command="{Binding Converter.ConvertAllCommand}"
+                        IsEnabled="{Binding Converter.CanConvert}" />
+            </StackPanel>
+        </Grid>
+    </Grid>
+</UserControl>

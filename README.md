@@ -45,14 +45,15 @@
   elección es automática y ocurre en el mismo panel. Los scripts dentro del documento se bloquean.
 - Imágenes con ruta relativa (`![](docs/captura.png)`) resueltas desde la carpeta del documento.
 - **Ancho de lectura** ajustable desde la barra inferior (480 – 2400 px), con el texto siempre centrado.
-- **Estimación de tokens para IA** y botón **Copiar MD** en la barra inferior para pegar el documento completo al instante.
+- **Botón Copiar Contenido MD y contador de caracteres** en la barra inferior para copiar todo el contenido en texto al instante.
 - **Selección de texto** como en un editor: arrastrar, doble clic (palabra) y triple clic (párrafo); `Ctrl+C` copia
   también el código en línea y los enlaces.
 - Botón de **copiar** en cada bloque de código.
 
-### Conversor para IA (PDF y Office → Markdown)
-- Convierte archivos **PDF, DOC, DOCX, PPT, PPTX, XLS y XLSX** a Markdown compacto y optimizado para que una IA los
-  lea gastando menos tokens (`Ctrl+I`, botón en la barra superior o arrastrando archivos/carpetas a la ventana).
+### Conversor para IA (Documentos y datos → Markdown)
+- Convierte archivos **PDF, DOC, DOCX, RTF, ODT, PPT, PPTX, PPS, PPSX, ODP, XLS, XLSX, XLSM, CSV, ODS, HTML, HTM, JSON y XML**
+  a Markdown compacto y optimizado para que una IA los lea gastando menos tokens (`Ctrl+I`, botón en la barra superior
+  o arrastrando archivos/carpetas a la ventana).
 - **Integrado en el panel principal**: al pulsar **Convertir**, el Markdown generado aparece de inmediato en el visor
   principal listo para leer, copiar, editar o guardar con `Ctrl+S` si deseas conservarlo en disco (sin ventanas extra ni
   pasos obligatorios de destino).
@@ -227,7 +228,7 @@ md-viewer/
 - [Markdig](https://github.com/xoofx/markdig) + [Avalonia WebView](https://docs.avaloniaui.net/) — visor web para
   documentos con HTML (usa el navegador del sistema: WebView2, WebKit o WebKitGTK)
 - [AvaloniaEdit](https://github.com/AvaloniaUI/AvaloniaEdit) + [TextMateSharp](https://github.com/danipen/TextMateSharp) — editor con resaltado de sintaxis
-- [PdfPig](https://github.com/UglyToad/PdfPig), [Open XML SDK](https://github.com/dotnet/Open-XML-SDK), [DocSharp.Binary](https://github.com/manfromarce/DocSharp) y [ExcelDataReader](https://github.com/ExcelDataReader/ExcelDataReader) — conversión 100 % local de PDF, Word, PowerPoint y Excel a Markdown
+- [PdfPig](https://github.com/UglyToad/PdfPig), [Open XML SDK](https://github.com/dotnet/Open-XML-SDK), [DocSharp.Binary](https://github.com/manfromarce/DocSharp), [ExcelDataReader](https://github.com/ExcelDataReader/ExcelDataReader) y [HtmlAgilityPack](https://github.com/zzzprojects/html-agility-pack) — conversión 100 % local de PDF, Office, OpenDocument, RTF, CSV, HTML, JSON y XML a Markdown
 - [CommunityToolkit.Mvvm](https://github.com/CommunityToolkit/dotnet) — patrón MVVM
 - [Inno Setup](https://jrsoftware.org/isinfo.php) — instalador de Windows
 

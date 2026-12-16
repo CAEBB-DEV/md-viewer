@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Collections.ObjectModel;
+using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Threading;
@@ -15,16 +16,16 @@ public enum ConvertFileStatus
 {
     Pending,
     Converting,
-    Done,
     Error,
 }
 
 public partial class ConvertFileItem : ObservableObject
 {
+    static readonly CultureInfo EsCulture = CultureInfo.GetCultureInfo("es");
+
     public string SourcePath { get; }
     public string FileName { get; }
     public string FormatBadge { get; }
-    public long SourceBytes { get; }
     public string SourceSizeText { get; }
 
     [ObservableProperty]
@@ -41,7 +42,6 @@ public partial class ConvertFileItem : ObservableObject
     {
         ConvertFileStatus.Pending => "Pendiente",
         ConvertFileStatus.Converting => "Convirtiendo…",
-        ConvertFileStatus.Done => "Convertido",
         ConvertFileStatus.Error => string.IsNullOrWhiteSpace(ErrorMessage) ? "Error" : $"Error: {ErrorMessage}",
         _ => string.Empty,
     };
@@ -51,8 +51,15 @@ public partial class ConvertFileItem : ObservableObject
         SourcePath = Path.GetFullPath(sourcePath);
         FileName = Path.GetFileName(SourcePath);
         FormatBadge = Path.GetExtension(SourcePath).TrimStart('.').ToUpperInvariant();
-        SourceBytes = File.Exists(SourcePath) ? new FileInfo(SourcePath).Length : 0;
-        SourceSizeText = TokenEstimator.FormatBytes(SourceBytes);
+        var bytes = File.Exists(SourcePath) ? new FileInfo(SourcePath).Length : 0;
+        SourceSizeText = FormatBytes(bytes);
+    }
+
+    static string FormatBytes(long bytes)
+    {
+        if (bytes < 1024) return $"{bytes} B";
+        if (bytes < 1024 * 1024) return $"{(bytes / 1024.0).ToString("0.#", EsCulture)} KB";
+        return $"{(bytes / (1024.0 * 1024.0)).ToString("0.##", EsCulture)} MB";
     }
 }
 
@@ -81,8 +88,10 @@ public partial class ConvertViewModel : ObservableObject
     [ObservableProperty]
     public partial int ProgressMax { get; set; } = 1;
 
+    const string EmptyQueuePrompt = "Agrega o arrastra documentos (PDF, Office, OpenDocument, RTF, CSV, HTML, JSON o XML).";
+
     [ObservableProperty]
-    public partial string SummaryText { get; set; } = "Agrega o arrastra archivos PDF, Word, PowerPoint o Excel.";
+    public partial string SummaryText { get; set; } = EmptyQueuePrompt;
 
     public bool HasItems => Items.Count > 0;
     public bool CanConvert => !IsConverting && Items.Count > 0;
@@ -171,7 +180,6 @@ public partial class ConvertViewModel : ObservableObject
             OmitImages = CompactForAi,
             CompactWhitespace = CompactForAi,
             IncludeSlideNotes = IncludeSlideNotes,
-            IncludeSourceHeader = false,
         };
 
         var convertedCount = 0;
@@ -191,7 +199,6 @@ public partial class ConvertViewModel : ObservableObject
                 try
                 {
                     var result = await DocumentConverterService.ConvertAsync(item.SourcePath, options, ct);
-                    item.Status = ConvertFileStatus.Done;
                     succeeded.Add(item);
                     convertedCount++;
 
@@ -249,7 +256,7 @@ public partial class ConvertViewModel : ObservableObject
         if (IsConverting) return;
         if (Items.Count == 0)
         {
-            SummaryText = "Agrega o arrastra archivos PDF, Word, PowerPoint o Excel.";
+            SummaryText = EmptyQueuePrompt;
             return;
         }
 

@@ -23,10 +23,14 @@ public partial class App : Application
             var window = new MainWindow { DataContext = vm };
             desktop.MainWindow = window;
 
-            // Archivo pasado al abrir (Explorador de Windows / "Abrir con" / línea de comandos): se carga después de
-            // que la ventana aparece, para no retrasar el arranque si el documento es pesado.
-            if (desktop.Args is [var file, ..])
-                window.Opened += (_, _) => Dispatcher.UIThread.Post(() => vm.OpenExternal(file), DispatcherPriority.Background);
+            // La lista del explorador y el archivo recibido se cargan después de mostrar la ventana
+            // para que el primer cuadro aparezca de inmediato.
+            var initialFile = desktop.Args is [var file, ..] ? file : null;
+            window.Opened += (_, _) => Dispatcher.UIThread.Post(() =>
+            {
+                _ = vm.LoadSavedExplorerAsync();
+                if (initialFile is not null) vm.OpenExternal(initialFile);
+            }, DispatcherPriority.Background);
 
             // Archivos abiertos mientras la app ya está abierta (los envía la nueva instancia antes de cerrarse)
             SingleInstance.Listen(path => Dispatcher.UIThread.Post(() =>

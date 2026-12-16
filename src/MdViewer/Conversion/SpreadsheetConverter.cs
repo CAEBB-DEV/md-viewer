@@ -8,7 +8,7 @@ using ExcelDataReader;
 namespace MdViewer.Conversion;
 
 /// <summary>
-/// Convierte libros de cálculo (.xls y .xlsx) en tablas Markdown compactas sin filas/columnas vacías.
+/// Convierte libros de cálculo (.xls, .xlsx, .xlsm) y archivos CSV (.csv) en tablas Markdown compactas sin filas/columnas vacías.
 /// </summary>
 public static class SpreadsheetConverter
 {
@@ -39,20 +39,7 @@ public static class SpreadsheetConverter
             {
                 sheetIndex++;
                 var sheetName = string.IsNullOrWhiteSpace(reader.Name) ? $"Hoja {sheetIndex}" : reader.Name.Trim();
-                var rawRows = new List<IReadOnlyList<string>>();
-
-                while (reader.Read())
-                {
-                    var fieldCount = reader.FieldCount;
-                    var row = new List<string>(fieldCount);
-                    for (var c = 0; c < fieldCount; c++)
-                    {
-                        row.Add(FormatCellValue(reader.GetValue(c)));
-                    }
-                    rawRows.Add(row);
-                }
-
-                var tableMd = MarkdownCleaner.FormatTable(rawRows, options.CompactTables);
+                var tableMd = MarkdownCleaner.FormatTable(ReadSheetRows(reader), options.CompactTables);
                 if (tableMd.Length == 0)
                 {
                     if (!options.CompactWhitespace)
@@ -75,6 +62,55 @@ public static class SpreadsheetConverter
 
             return sb.ToString();
         }
+    }
+
+    public static string ConvertCsv(string filePath, ConversionOptions options, List<string> warnings)
+    {
+        using var stream = File.OpenRead(filePath);
+        return ConvertCsv(stream, options, warnings);
+    }
+
+    public static string ConvertCsv(Stream stream, ConversionOptions options, List<string> warnings)
+    {
+        IExcelDataReader reader;
+        try
+        {
+            reader = ExcelReaderFactory.CreateCsvReader(stream, new ExcelReaderConfiguration
+            {
+                AutodetectSeparators = [',', ';', '\t', '|'],
+                FallbackEncoding = Encoding.GetEncoding(1252),
+            });
+        }
+        catch (Exception ex)
+        {
+            throw new InvalidOperationException($"No se pudo leer el archivo CSV: {ex.Message}", ex);
+        }
+
+        using (reader)
+        {
+            var tableMd = MarkdownCleaner.FormatTable(ReadSheetRows(reader), options.CompactTables);
+            if (tableMd.Length == 0)
+            {
+                warnings.Add("El archivo CSV no contiene datos.");
+            }
+            return tableMd;
+        }
+    }
+
+    static List<IReadOnlyList<string>> ReadSheetRows(IExcelDataReader reader)
+    {
+        var rawRows = new List<IReadOnlyList<string>>();
+        while (reader.Read())
+        {
+            var fieldCount = reader.FieldCount;
+            var row = new List<string>(fieldCount);
+            for (var c = 0; c < fieldCount; c++)
+            {
+                row.Add(FormatCellValue(reader.GetValue(c)));
+            }
+            rawRows.Add(row);
+        }
+        return rawRows;
     }
 
     static string FormatCellValue(object? value) => value switch

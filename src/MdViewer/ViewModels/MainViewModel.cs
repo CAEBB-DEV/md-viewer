@@ -5,10 +5,8 @@ using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Threading.Tasks;
-using AvaloniaEdit.Document;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
-using MdViewer.Conversion;
 
 namespace MdViewer.ViewModels;
 
@@ -37,9 +35,11 @@ public partial class MainViewModel : ObservableObject
     /// <summary>Carpetas agregadas (sección inferior del explorador).</summary>
     public ObservableCollection<FsNode> Folders { get; } = [];
 
-    /// <summary>Texto del documento mostrado (cada archivo abierto tiene el suyo).</summary>
-    [ObservableProperty]
-    public partial TextDocument Document { get; set; } = new();
+    /// <summary>Documento actualmente mostrado (abierto o vista previa).</summary>
+    public FsNode? ActiveNode => _active;
+
+    /// <summary>Notifica al host del editor si el archivo en disco cambió por fuera.</summary>
+    public Action<FsNode, string>? ExternalContentReloaded { get; set; }
 
     [ObservableProperty]
     public partial FsNode? SelectedFile { get; set; }
@@ -50,7 +50,7 @@ public partial class MainViewModel : ObservableObject
 
     /// <summary>Texto que se muestra en la vista; se actualiza al salir del modo edición.</summary>
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(NativeMarkdown), nameof(TokenSummary))]
+    [NotifyPropertyChangedFor(nameof(NativeMarkdown), nameof(CharacterSummary))]
     public partial string Markdown { get; set; } = "";
 
     /// <summary>El documento tiene HTML: se muestra con el visor web (si no, con el nativo, que es más rápido).</summary>
@@ -88,15 +88,14 @@ public partial class MainViewModel : ObservableObject
     /// <summary>Hay un archivo abierto en modo visualización (muestra la barra de ancho de lectura).</summary>
     public bool IsViewing => !IsConverterOpen && FileName is not null && !IsEditing;
 
-    /// <summary>Resumen compacto de tokens estimados y caracteres del documento mostrado.</summary>
-    public string TokenSummary
+    /// <summary>Conteo de caracteres del documento mostrado.</summary>
+    public string CharacterSummary
     {
         get
         {
             if (FileName is null) return string.Empty;
-            var tokens = TokenEstimator.FormatTokens(TokenEstimator.Estimate(Markdown));
             var chars = Markdown.Length.ToString("N0", CultureInfo.GetCultureInfo("es"));
-            return $"{tokens} · {chars} caracteres";
+            return $"{chars} {(Markdown.Length == 1 ? "carácter" : "caracteres")}";
         }
     }
 
@@ -137,15 +136,36 @@ public partial class MainViewModel : ObservableObject
             if (convertedCount > 0) IsConverterOpen = false;
             if (notices.Count > 0) Error = string.Join(" ", notices);
         };
+    }
 
+    /// <summary>
+    /// Carga la lista recordada en segundo plano después de mostrar la ventana para no retrasar el arranque.
+    /// </summary>
+    public async Task LoadSavedExplorerAsync()
+    {
+        List<(string Path, bool IsFolder)> entries;
         try
         {
-            if (File.Exists(ListPath))
-                AddNodes(File.ReadAllLines(ListPath).Where(l => l.Length > 0));
+            entries = await Task.Run(() =>
+            {
+                if (!File.Exists(ListPath)) return new List<(string, bool)>();
+                return File.ReadAllLines(ListPath)
+                    .Where(l => l.Length > 0)
+                    .Select(p => (p, Directory.Exists(p)))
+                    .ToList();
+            });
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)
         {
             Error = "No se pudo leer la lista del explorador: " + e.Message;
+            return;
+        }
+
+        foreach (var (path, isFolder) in entries)
+        {
+            if (Files.Concat(Folders).Any(r => SamePath(r.FullPath, path))) continue;
+            var node = FsNode.FromKnownType(path, isFolder);
+            (isFolder ? Folders : Files).Add(node);
         }
     }
 
@@ -190,7 +210,6 @@ public partial class MainViewModel : ObservableObject
         var number = 1;
         while (Files.Any(f => f.IsUntitled && f.Name == $"Sin título-{number}.md")) number++;
         var node = FsNode.Untitled($"Sin título-{number}.md");
-        node.Document!.TextChanged += (_, _) => MarkDirty(node);
         Files.Add(node); // no va a explorador.txt hasta que se guarde (ver SaveList)
         Activate(node);
         IsEditing = true;
@@ -214,7 +233,6 @@ public partial class MainViewModel : ObservableObject
 
         var node = FsNode.Untitled(candidate, markdownContent);
         node.IsDirty = true;
-        node.Document!.TextChanged += (_, _) => MarkDirty(node);
         Files.Add(node);
         Activate(node);
         IsEditing = false;
@@ -269,11 +287,11 @@ public partial class MainViewModel : ObservableObject
             if (!Load(node)) return false;
             _active = node;
             FileName = node.Name;
-            Document = node.Document!;
             IsDirty = node.IsDirty;
-            Markdown = node.Document!.Text;
+            Markdown = node.Content ?? "";
             IsEditing = node.IsEditing;
             Error = null;
+            OnPropertyChanged(nameof(ActiveNode));
             OnPropertyChanged(nameof(DocumentFolder));
             OnPropertyChanged(nameof(CanSave));
             SaveCommand.NotifyCanExecuteChanged();
@@ -285,7 +303,7 @@ public partial class MainViewModel : ObservableObject
     // Lee el archivo del disco, salvo que tenga cambios sin guardar (así se ve lo último si cambió por fuera)
     bool Load(FsNode node)
     {
-        if (node.Document is not null && (node.IsDirty || node.IsUntitled)) return true;
+        if (node.Content is not null && (node.IsDirty || node.IsUntitled)) return true;
         string text;
         try { text = File.ReadAllText(node.FullPath); }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)
@@ -293,18 +311,24 @@ public partial class MainViewModel : ObservableObject
             Error = e.Message;
             return false;
         }
-        if (node.Document is null)
+        if (node.Content is null)
         {
-            node.Document = new TextDocument(text);
-            node.Document.TextChanged += (_, _) => MarkDirty(node);
+            node.Content = text;
         }
-        else if (node.Document.Text != text)
+        else if (node.Content != text)
         {
-            node.Document.Text = text;
-            node.Document.UndoStack.ClearAll();
+            node.Content = text;
             node.IsDirty = false;
+            ExternalContentReloaded?.Invoke(node, text);
         }
         return true;
+    }
+
+    /// <summary>Actualiza el contenido en memoria tras una edición del usuario y marca el archivo como pendiente.</summary>
+    public void NotifyNodeEdited(FsNode node, string newText)
+    {
+        node.Content = newText;
+        MarkDirty(node);
     }
 
     void MarkDirty(FsNode node)
@@ -357,7 +381,8 @@ public partial class MainViewModel : ObservableObject
         var index = Files.IndexOf(node);
         Files.Remove(node);
         SaveList();
-        node.Document = null;
+        node.Content = null;
+        node.EditorDocument = null;
         node.IsDirty = false;
         node.IsEditing = false;
         if (node != _active)
@@ -383,9 +408,9 @@ public partial class MainViewModel : ObservableObject
         WithoutOpening(() => { SelectedFile = null; SelectedFolderItem = null; });
         FileName = null;
         IsEditing = false;
-        Document = new TextDocument();
         IsDirty = false;
         Markdown = "";
+        OnPropertyChanged(nameof(ActiveNode));
         OnPropertyChanged(nameof(DocumentFolder));
         OnPropertyChanged(nameof(CanSave));
         SaveCommand.NotifyCanExecuteChanged();
@@ -465,7 +490,7 @@ public partial class MainViewModel : ObservableObject
             Keep(_active); // editar una vista previa la deja en "Archivos"
             SyncSelection();
         }
-        else Markdown = Document.Text;
+        else Markdown = _active.Content ?? "";
     }
 
     [RelayCommand(CanExecute = nameof(CanSave))]
@@ -493,7 +518,7 @@ public partial class MainViewModel : ObservableObject
                 return false;
             }
         }
-        try { File.WriteAllText(path, node.Document!.Text); }
+        try { File.WriteAllText(path, node.Content ?? ""); }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)
         {
             Error = "No se pudo guardar: " + e.Message;
@@ -529,10 +554,10 @@ public partial class MainViewModel : ObservableObject
     /// <summary>Guarda si hay cambios (solo por acción del usuario). Devuelve false si falló la escritura.</summary>
     bool TrySave(FsNode node)
     {
-        if (!node.IsDirty || node.Document is null) return true;
+        if (!node.IsDirty || node.Content is null) return true;
         try
         {
-            File.WriteAllText(node.FullPath, node.Document.Text);
+            File.WriteAllText(node.FullPath, node.Content);
             node.IsDirty = false;
             if (node == _active) IsDirty = false;
             Error = null;

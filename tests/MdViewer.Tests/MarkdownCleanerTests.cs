@@ -5,23 +5,8 @@ using Xunit;
 
 namespace MdViewer.Tests;
 
-public sealed class TokenAndCleanerTests
+public sealed class MarkdownCleanerTests
 {
-    [Fact]
-    public void TokenEstimator_EstimatesAndFormatsCleanly()
-    {
-        Assert.Equal(0, TokenEstimator.Estimate(""));
-        Assert.Equal(0, TokenEstimator.Estimate("   \n  "));
-
-        var shortTokens = TokenEstimator.Estimate("Hola IA");
-        Assert.InRange(shortTokens, 2, 4);
-
-        Assert.Equal("~450 tokens", TokenEstimator.FormatTokens(450));
-        Assert.Equal("~1 token", TokenEstimator.FormatTokens(1));
-        Assert.Equal("512 B", TokenEstimator.FormatBytes(512));
-        Assert.Contains("KB", TokenEstimator.FormatBytes(2048));
-    }
-
     [Fact]
     public void MarkdownCleaner_StripsInvisibleAndCollapsesWhitespace()
     {

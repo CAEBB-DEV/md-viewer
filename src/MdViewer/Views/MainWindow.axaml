@@ -1,9 +1,6 @@
 <Window xmlns="https://github.com/avaloniaui"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:vm="using:MdViewer.ViewModels"
-        xmlns:md="https://github.com/whistyun/Markdown.Avalonia"
-        xmlns:sh="clr-namespace:Markdown.Avalonia.SyntaxHigh.StyleCollections;assembly=Markdown.Avalonia.SyntaxHigh"
-        xmlns:ae="https://github.com/avaloniaui/avaloniaedit"
         xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
         xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
         mc:Ignorable="d" d:DesignWidth="1000" d:DesignHeight="650"
@@ -24,11 +21,6 @@
     </Window.KeyBindings>
 
     <Window.Styles>
-        <!-- Visor y editor: barra de desplazamiento siempre visible, en el borde de la ventana -->
-        <Style Selector="md|MarkdownScrollViewer ScrollViewer, ae|TextEditor ScrollViewer">
-            <Setter Property="AllowAutoHide" Value="False" />
-        </Style>
-
         <!-- Paneles con borde fino: Archivos, Carpetas, panel principal y barra de ancho -->
         <Style Selector="Border.panel">
             <Setter Property="BorderThickness" Value="1" />
@@ -94,8 +86,8 @@
         </Style>
 
         <!-- Árboles del explorador: misma plantilla y expansión perezosa.
-             Cada fila ocupa todo el ancho: un clic en una carpeta la despliega/pliega y los elementos de
-             primer nivel muestran un botón ✕ al pasar el mouse. -->
+        Cada fila ocupa todo el ancho: un clic en una carpeta la despliega/pliega y los elementos de
+        primer nivel muestran un botón ✕ al pasar el mouse. -->
         <Style Selector="TreeView.explorer">
             <Setter Property="ItemTemplate">
                 <TreeDataTemplate x:DataType="vm:FsNode" ItemsSource="{Binding Children}">
@@ -141,8 +133,8 @@
             <Setter Property="Opacity" Value="1" />
         </Style>
         <!-- Archivo con cambios sin guardar: ● a la izquierda y nombre en ámbar (solo en Archivos). Archivos no tiene
-             carpetas, así que su fila no reserva el hueco de la flecha ▸ (32 px): en su lugar queda solo el del ●,
-             transparente si no hay cambios (los iconos quedan alineados). -->
+        carpetas, así que su fila no reserva el hueco de la flecha ▸ (32 px): en su lugar queda solo el del ●,
+        transparente si no hay cambios (los iconos quedan alineados). -->
         <Style Selector="TreeView.files TreeViewItem /template/ Panel#PART_ExpandCollapseChevronContainer">
             <Setter Property="IsVisible" Value="False" />
         </Style>
@@ -202,18 +194,6 @@
             <Setter Property="StrokeJoin" Value="Round" />
             <Setter Property="Stroke" Value="{Binding $parent[Button].Foreground}" />
         </Style>
-        <Style Selector="Border.badge">
-            <Setter Property="Background" Value="{DynamicResource KeyCapBrush}" />
-            <Setter Property="BorderBrush" Value="{DynamicResource LineBrush}" />
-            <Setter Property="BorderThickness" Value="1" />
-            <Setter Property="CornerRadius" Value="4" />
-            <Setter Property="Padding" Value="6,2" />
-            <Setter Property="MinWidth" Value="46" />
-            <Setter Property="VerticalAlignment" Value="Center" />
-        </Style>
-        <Style Selector="TextBlock.error">
-            <Setter Property="Foreground" Value="#E5484D" />
-        </Style>
     </Window.Styles>
 
     <DockPanel>
@@ -267,280 +247,161 @@
         <SplitView Name="Split" IsPaneOpen="True" DisplayMode="Inline" OpenPaneLength="400"
                    PaneBackground="{Binding $parent[Window].Background}">
             <SplitView.Pane>
-              <Grid ColumnDefinitions="*,Auto">
-                <!-- Explorador: Archivos (abiertos) arriba y Carpetas abajo (50 % al inicio). El separador cambia el alto;
-                     Archivos siempre queda abierto y nunca tapa un archivo abierto (ver UpdateFilesMinHeight);
-                     ▾ pliega Carpetas hasta dejar solo su encabezado (ver ApplyExplorerLayout). -->
-                <Grid Name="ExplorerGrid" RowDefinitions="*,6,*" Margin="6,6,0,6">
-                    <Border Classes="panel">
-                        <DockPanel>
-                            <Grid Name="FilesHeader" Classes="sectionHeader" DockPanel.Dock="Top" ColumnDefinitions="*,Auto,Auto" Cursor="Arrow">
-                                <TextBlock Text="Archivos" FontWeight="SemiBold" VerticalAlignment="Center" Margin="4,0,0,0" />
-                                <Button Grid.Column="1" Classes="iconButton" Click="CreateFile" AutomationProperties.Name="Crear archivo"
-                                        ToolTip.Tip="Crear archivo (Ctrl+N)">
-                                    <!-- Hoja con +: archivo nuevo -->
-                                    <Path Data="M9,1.5 H3.5 A1,1 0 0 0 2.5,2.5 V13.5 A1,1 0 0 0 3.5,14.5 H8 M9,1.5 L12.5,5 V8 M9,1.5 V5 H12.5 M12,10 V15 M9.5,12.5 H14.5" />
-                                </Button>
-                                <Button Grid.Column="2" Classes="iconButton" Click="AddFile" AutomationProperties.Name="Abrir archivos"
-                                        ToolTip.Tip="Abrir archivos (Ctrl+O)">
-                                    <!-- Carpeta abierta -->
-                                    <Path Data="M1.5,12.5 V3.5 A1,1 0 0 1 2.5,2.5 H6 L7.5,4.5 H12.5 A1,1 0 0 1 13.5,5.5 V7 M1.5,12.5 L3.5,7.5 A1,1 0 0 1 4.4,7 H14.2 A0.6,0.6 0 0 1 14.8,7.8 L13,12.1 A0.8,0.8 0 0 1 12.3,12.5 Z" />
-                                </Button>
-                            </Grid>
-                            <Panel Name="FilesBody">
-                                <TextBlock Name="FilesHint" Text="Aquí aparecen los archivos abiertos. Crea o abre archivos con los botones de arriba, o con doble clic en Carpetas."
-                                           TextWrapping="Wrap" Margin="12,4" Opacity="0.6" IsVisible="{Binding !Files.Count}" />
-                                <TreeView Name="FilesTree" Classes="explorer files" ItemsSource="{Binding Files}"
-                                          SelectedItem="{Binding SelectedFile}"
-                                          SelectionChanged="ExplorerSelectionChanged">
-                                    <TreeView.KeyBindings>
-                                        <KeyBinding Gesture="Delete" Command="{Binding CloseItemCommand}" CommandParameter="{Binding SelectedFile}" />
-                                    </TreeView.KeyBindings>
-                                </TreeView>
-                            </Panel>
-                        </DockPanel>
-                    </Border>
+                <Grid ColumnDefinitions="*,Auto">
+                    <!-- Explorador: Archivos (abiertos) arriba y Carpetas abajo (50 % al inicio). El separador cambia el alto;
+                    Archivos siempre queda abierto y nunca tapa un archivo abierto (ver UpdateFilesMinHeight);
+                    ▾ pliega Carpetas hasta dejar solo su encabezado (ver ApplyExplorerLayout). -->
+                    <Grid Name="ExplorerGrid" RowDefinitions="*,6,*" Margin="6,6,0,6">
+                        <Border Classes="panel">
+                            <DockPanel>
+                                <Grid Name="FilesHeader" Classes="sectionHeader" DockPanel.Dock="Top" ColumnDefinitions="*,Auto,Auto" Cursor="Arrow">
+                                    <TextBlock Text="Archivos" FontWeight="SemiBold" VerticalAlignment="Center" Margin="4,0,0,0" />
+                                    <Button Grid.Column="1" Classes="iconButton" Click="CreateFile" AutomationProperties.Name="Crear archivo"
+                                            ToolTip.Tip="Crear archivo (Ctrl+N)">
+                                        <!-- Hoja con +: archivo nuevo -->
+                                        <Path Data="M9,1.5 H3.5 A1,1 0 0 0 2.5,2.5 V13.5 A1,1 0 0 0 3.5,14.5 H8 M9,1.5 L12.5,5 V8 M9,1.5 V5 H12.5 M12,10 V15 M9.5,12.5 H14.5" />
+                                    </Button>
+                                    <Button Grid.Column="2" Classes="iconButton" Click="AddFile" AutomationProperties.Name="Abrir archivos"
+                                            ToolTip.Tip="Abrir archivos (Ctrl+O)">
+                                        <!-- Carpeta abierta -->
+                                        <Path Data="M1.5,12.5 V3.5 A1,1 0 0 1 2.5,2.5 H6 L7.5,4.5 H12.5 A1,1 0 0 1 13.5,5.5 V7 M1.5,12.5 L3.5,7.5 A1,1 0 0 1 4.4,7 H14.2 A0.6,0.6 0 0 1 14.8,7.8 L13,12.1 A0.8,0.8 0 0 1 12.3,12.5 Z" />
+                                    </Button>
+                                </Grid>
+                                <Panel Name="FilesBody">
+                                    <TextBlock Name="FilesHint" Text="Aquí aparecen los archivos abiertos. Crea o abre archivos con los botones de arriba, o con doble clic en Carpetas."
+                                               TextWrapping="Wrap" Margin="12,4" Opacity="0.6" IsVisible="{Binding !Files.Count}" />
+                                    <TreeView Name="FilesTree" Classes="explorer files" ItemsSource="{Binding Files}"
+                                              SelectedItem="{Binding SelectedFile}"
+                                              SelectionChanged="ExplorerSelectionChanged">
+                                        <TreeView.KeyBindings>
+                                            <KeyBinding Gesture="Delete" Command="{Binding CloseItemCommand}" CommandParameter="{Binding SelectedFile}" />
+                                        </TreeView.KeyBindings>
+                                    </TreeView>
+                                </Panel>
+                            </DockPanel>
+                        </Border>
 
-                    <!-- Separador arrastrable entre los dos paneles -->
-                    <GridSplitter Name="ExplorerSplitter" Grid.Row="1" ResizeDirection="Rows" Background="Transparent" />
+                        <!-- Separador arrastrable entre los dos paneles -->
+                        <GridSplitter Name="ExplorerSplitter" Grid.Row="1" ResizeDirection="Rows" Background="Transparent" />
 
-                    <Border Grid.Row="2" Classes="panel">
-                        <DockPanel>
-                            <Grid Classes="sectionHeader" DockPanel.Dock="Top" ColumnDefinitions="Auto,*,Auto" Tapped="FoldersHeaderTapped">
-                                <Path Name="FoldersToggle" Classes="chevron" />
-                                <TextBlock Grid.Column="1" Text="Carpetas" FontWeight="SemiBold" VerticalAlignment="Center" />
-                                <Button Grid.Column="2" Content="+" Click="AddFolder" AutomationProperties.Name="Agregar carpeta"
-                                        ToolTip.Tip="Agregar carpetas" />
-                            </Grid>
-                            <Panel Name="FoldersBody">
-                                <TextBlock Text="Agrega carpetas con +" TextWrapping="Wrap" Margin="12,4"
-                                           Opacity="0.6" IsVisible="{Binding !Folders.Count}" />
-                                <TreeView Name="FoldersTree" Classes="explorer" ItemsSource="{Binding Folders}"
-                                          SelectedItem="{Binding SelectedFolderItem}"
-                                          SelectionChanged="ExplorerSelectionChanged">
-                                    <TreeView.KeyBindings>
-                                        <KeyBinding Gesture="Delete" Command="{Binding CloseItemCommand}" CommandParameter="{Binding SelectedFolderItem}" />
-                                    </TreeView.KeyBindings>
-                                </TreeView>
-                            </Panel>
-                        </DockPanel>
-                    </Border>
+                        <Border Grid.Row="2" Classes="panel">
+                            <DockPanel>
+                                <Grid Classes="sectionHeader" DockPanel.Dock="Top" ColumnDefinitions="Auto,*,Auto" Tapped="FoldersHeaderTapped">
+                                    <Path Name="FoldersToggle" Classes="chevron" />
+                                    <TextBlock Grid.Column="1" Text="Carpetas" FontWeight="SemiBold" VerticalAlignment="Center" />
+                                    <Button Grid.Column="2" Content="+" Click="AddFolder" AutomationProperties.Name="Agregar carpeta"
+                                            ToolTip.Tip="Agregar carpetas" />
+                                </Grid>
+                                <Panel Name="FoldersBody">
+                                    <TextBlock Text="Agrega carpetas con +" TextWrapping="Wrap" Margin="12,4"
+                                               Opacity="0.6" IsVisible="{Binding !Folders.Count}" />
+                                    <TreeView Name="FoldersTree" Classes="explorer" ItemsSource="{Binding Folders}"
+                                              SelectedItem="{Binding SelectedFolderItem}"
+                                              SelectionChanged="ExplorerSelectionChanged">
+                                        <TreeView.KeyBindings>
+                                            <KeyBinding Gesture="Delete" Command="{Binding CloseItemCommand}" CommandParameter="{Binding SelectedFolderItem}" />
+                                        </TreeView.KeyBindings>
+                                    </TreeView>
+                                </Panel>
+                            </DockPanel>
+                        </Border>
+                    </Grid>
+                    <!-- Borde arrastrable para cambiar el ancho del explorador -->
+                    <Thumb Grid.Column="1" Width="6" Cursor="SizeWestEast" Background="Transparent"
+                           DragDelta="ResizePane">
+                        <Thumb.Template>
+                            <ControlTemplate>
+                                <Border Background="{TemplateBinding Background}" />
+                            </ControlTemplate>
+                        </Thumb.Template>
+                    </Thumb>
                 </Grid>
-                <!-- Borde arrastrable para cambiar el ancho del explorador -->
-                <Thumb Grid.Column="1" Width="6" Cursor="SizeWestEast" Background="Transparent"
-                       DragDelta="ResizePane">
-                    <Thumb.Template>
-                        <ControlTemplate>
-                            <Border Background="{TemplateBinding Background}" />
-                        </ControlTemplate>
-                    </Thumb.Template>
-                </Thumb>
-              </Grid>
             </SplitView.Pane>
 
             <!-- Contenido: el visor centra el texto; el editor usa todo el ancho -->
             <DockPanel Margin="0,6,6,6">
-            <!-- Barra inferior: resumen de tokens/copiar y ancho de lectura. Solo en el área del visor -->
-            <Border DockPanel.Dock="Bottom" Classes="panel" Margin="0,6,0,0" Padding="10,0"
-                    IsVisible="{Binding IsViewing}">
-                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
-                    <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center" TextElement.FontSize="11">
-                        <TextBlock Text="{Binding TokenSummary}" VerticalAlignment="Center" Opacity="0.7"
-                                   TextTrimming="CharacterEllipsis"
-                                   ToolTip.Tip="Estimación aproximada de tokens para modelos de IA" />
-                        <Button Name="CopyMdButton" Content="Copiar MD" Padding="8,2" FontSize="11"
-                                Click="CopyMarkdownClick"
-                                ToolTip.Tip="Copia todo el Markdown al portapapeles para pegarlo en una IA" />
-                    </StackPanel>
-                    <StackPanel Grid.Column="1" Orientation="Horizontal" HorizontalAlignment="Right" Spacing="8" TextElement.FontSize="11">
-                        <TextBlock Text="Ancho de lectura" VerticalAlignment="Center" Opacity="0.7" />
-                        <!-- Slider de Fluent a escala 0,75 para que la barra quede baja sin recortarlo -->
-                        <LayoutTransformControl VerticalAlignment="Center">
-                            <LayoutTransformControl.LayoutTransform>
-                                <ScaleTransform ScaleX="0.75" ScaleY="0.75" />
-                            </LayoutTransformControl.LayoutTransform>
-                            <Slider Name="WidthSlider" Width="190" Margin="0,-4"
-                                    Minimum="480" Maximum="2400" Value="1000" SmallChange="10" LargeChange="100"
-                                    ValueChanged="ViewerWidthChanged" />
-                        </LayoutTransformControl>
-                        <!-- Ancho escrito a mano: se aplica con Enter (Esc o salir sin Enter vuelve al valor actual) -->
-                        <StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
-                            <TextBox Name="WidthBox" Width="58" MinWidth="0" MinHeight="0" Padding="6,2" FontSize="11"
-                                     HorizontalContentAlignment="Right" VerticalContentAlignment="Center"
-                                     AutomationProperties.Name="Ancho de lectura en píxeles"
-                                     ToolTip.Tip="Escribe el ancho (480–2400) y presiona Enter"
-                                     KeyDown="WidthBoxKeyDown" LostFocus="WidthBoxLostFocus" />
-                            <TextBlock Text="px" VerticalAlignment="Center" Opacity="0.7" />
-                        </StackPanel>
-                    </StackPanel>
-                </Grid>
-            </Border>
-
-            <Border Classes="panel">
-            <Panel>
-                <Panel.Resources>
-                    <x:Double x:Key="ScrollBarSize">18</x:Double>
-                    <x:Double x:Key="ScrollBarThumbThickness">10</x:Double>
-                </Panel.Resources>
-
-                <!-- Sin documento abierto: logo y nombre de la app al centro -->
-                <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center" Spacing="16"
-                            IsVisible="{Binding ShowEmptyState}">
-                    <Image Source="/Assets/app.ico" Width="160" Height="160" RenderOptions.BitmapInterpolationMode="HighQuality" />
-                    <TextBlock Text="MD Viewer" FontSize="32" FontWeight="SemiBold" HorizontalAlignment="Center" />
-                    <!-- Mensaje con los atajos dibujados como teclas (estilo WrapPanel.shortcutHint / Border.key) -->
-                    <WrapPanel Classes="shortcutHint" HorizontalAlignment="Center">
-                        <TextBlock Text="Crea" />
-                        <Border Classes="key"><TextBlock Text="Ctrl" /></Border>
-                        <TextBlock Classes="plus" Text="+" />
-                        <Border Classes="key"><TextBlock Text="N" /></Border>
-                        <TextBlock Classes="comma" Text="," />
-                        <TextBlock Text="Abre" />
-                        <Border Classes="key"><TextBlock Text="Ctrl" /></Border>
-                        <TextBlock Classes="plus" Text="+" />
-                        <Border Classes="key"><TextBlock Text="O" /></Border>
-                        <TextBlock Classes="comma" Text="," />
-                        <TextBlock Text="Convierte" />
-                        <Border Classes="key"><TextBlock Text="Ctrl" /></Border>
-                        <TextBlock Classes="plus" Text="+" />
-                        <Border Classes="key"><TextBlock Text="I" /></Border>
-                        <TextBlock Classes="comma" Text="," />
-                        <TextBlock Text="o Selecciona un Archivo para Iniciar a trabajar con Archivos MarkDown" TextWrapping="Wrap" />
-                    </WrapPanel>
-                </StackPanel>
-
-                <!-- Conversor integrado en el panel principal (sin pedir destino ni guardar primero) -->
-                <Grid IsVisible="{Binding IsConverterOpen}" MaxWidth="740" Margin="24"
-                      RowDefinitions="Auto,*,Auto,Auto" RowSpacing="12">
+                <!-- Barra inferior: botón copiar, cantidad de caracteres y ancho de lectura. Solo en el área del visor -->
+                <Border DockPanel.Dock="Bottom" Classes="panel" Margin="0,6,0,0" Padding="10,0"
+                        IsVisible="{Binding IsViewing}">
                     <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
-                        <StackPanel Spacing="2">
-                            <TextBlock Text="Convertir documentos a Markdown" FontSize="20" FontWeight="SemiBold" />
-                            <TextBlock Text="PDF, DOC, DOCX, PPT, PPTX, XLS y XLSX — salida compacta para IA, abierta aquí mismo para editar o guardar"
-                                       FontSize="12" Opacity="0.7" TextWrapping="Wrap" />
-                        </StackPanel>
-                        <Button Grid.Column="1" Content="Volver" Padding="10,4" FontSize="12" VerticalAlignment="Center"
-                                Click="CloseConverterClick" IsEnabled="{Binding !Converter.IsConverting}" />
-                    </Grid>
-
-                    <Border Grid.Row="1" Classes="panel">
-                        <Panel>
-                            <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center" Spacing="12" Margin="24"
-                                        IsVisible="{Binding !Converter.HasItems}">
-                                <TextBlock Text="Arrastra archivos o carpetas aquí" FontSize="16" FontWeight="SemiBold"
-                                           HorizontalAlignment="Center" />
-                                <TextBlock Text="Formatos admitidos: .pdf, .doc, .docx, .ppt, .pptx, .xls, .xlsx"
-                                           FontSize="12" Opacity="0.65" HorizontalAlignment="Center" TextWrapping="Wrap" />
-                                <StackPanel Orientation="Horizontal" Spacing="8" HorizontalAlignment="Center" Margin="0,4,0,0">
-                                    <Button Content="+ Seleccionar archivos" Padding="12,6" Click="PickConvertFilesClick"
-                                            IsEnabled="{Binding !Converter.IsConverting}" />
-                                    <Button Content="+ Agregar carpeta" Padding="12,6" Click="PickConvertFolderClick"
-                                            IsEnabled="{Binding !Converter.IsConverting}" />
-                                </StackPanel>
-                            </StackPanel>
-
-                            <DockPanel IsVisible="{Binding Converter.HasItems}">
-                                <Border DockPanel.Dock="Top" Padding="10,6" BorderThickness="0,0,0,1"
-                                        BorderBrush="{DynamicResource LineBrush}">
-                                    <StackPanel Orientation="Horizontal" Spacing="6" HorizontalAlignment="Right">
-                                        <Button Content="+ Archivos" FontSize="12" Padding="8,3" Click="PickConvertFilesClick"
-                                                IsEnabled="{Binding !Converter.IsConverting}" />
-                                        <Button Content="+ Carpeta" FontSize="12" Padding="8,3" Click="PickConvertFolderClick"
-                                                IsEnabled="{Binding !Converter.IsConverting}" />
-                                        <Button Content="Limpiar" FontSize="12" Padding="8,3"
-                                                Command="{Binding Converter.ClearAllCommand}"
-                                                IsEnabled="{Binding !Converter.IsConverting}" />
-                                    </StackPanel>
-                                </Border>
-                                <ScrollViewer>
-                                    <ItemsControl ItemsSource="{Binding Converter.Items}" Margin="8">
-                                        <ItemsControl.ItemTemplate>
-                                            <DataTemplate x:DataType="vm:ConvertFileItem">
-                                                <Border Padding="8,6" Margin="0,2" CornerRadius="4"
-                                                        BorderThickness="0,0,0,1" BorderBrush="{DynamicResource LineBrush}">
-                                                    <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="10">
-                                                        <Border Classes="badge">
-                                                            <TextBlock Text="{Binding FormatBadge}" FontSize="11" FontWeight="SemiBold"
-                                                                       HorizontalAlignment="Center" />
-                                                        </Border>
-                                                        <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="1">
-                                                            <TextBlock Text="{Binding FileName}" FontWeight="SemiBold"
-                                                                       TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding SourcePath}" />
-                                                            <StackPanel Orientation="Horizontal" Spacing="8">
-                                                                <TextBlock Text="{Binding SourceSizeText}" FontSize="11" Opacity="0.65" />
-                                                                <TextBlock Text="·" FontSize="11" Opacity="0.5" />
-                                                                <TextBlock Text="{Binding StatusText}" FontSize="11"
-                                                                           Classes.error="{Binding IsError}"
-                                                                           Opacity="0.85" TextTrimming="CharacterEllipsis"
-                                                                           ToolTip.Tip="{Binding ErrorMessage}" />
-                                                            </StackPanel>
-                                                        </StackPanel>
-                                                        <Button Grid.Column="2" Content="✕" Padding="6,2" FontSize="12"
-                                                                Background="Transparent"
-                                                                Command="{Binding $parent[Window].((vm:MainViewModel)DataContext).Converter.RemoveItemCommand}"
-                                                                CommandParameter="{Binding}"
-                                                                IsEnabled="{Binding !$parent[Window].((vm:MainViewModel)DataContext).Converter.IsConverting}"
-                                                                ToolTip.Tip="Quitar de la cola" />
-                                                    </Grid>
-                                                </Border>
-                                            </DataTemplate>
-                                        </ItemsControl.ItemTemplate>
-                                    </ItemsControl>
-                                </ScrollViewer>
-                            </DockPanel>
-                        </Panel>
-                    </Border>
-
-                    <StackPanel Grid.Row="2" Spacing="4">
-                        <CheckBox Content="Modo compacto para IA (tablas densas, sin ruido PDF ni imágenes)"
-                                  IsChecked="{Binding Converter.CompactForAi}"
-                                  IsEnabled="{Binding !Converter.IsConverting}" />
-                        <CheckBox Content="Incluir notas del presentador (PPT / PPTX)"
-                                  IsChecked="{Binding Converter.IncludeSlideNotes}"
-                                  IsEnabled="{Binding !Converter.IsConverting}" />
-                    </StackPanel>
-
-                    <Grid Grid.Row="3" ColumnDefinitions="*,Auto" ColumnSpacing="12">
-                        <StackPanel VerticalAlignment="Center" Spacing="4">
-                            <ProgressBar Minimum="0" Maximum="{Binding Converter.ProgressMax}"
-                                         Value="{Binding Converter.ProgressValue}"
-                                         Height="6" IsVisible="{Binding Converter.IsConverting}" />
-                            <TextBlock Text="{Binding Converter.SummaryText}" FontSize="12" Opacity="0.8"
+                        <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center" TextElement.FontSize="11">
+                            <Button Content="Copiar Contenido MD" Padding="8,2" FontSize="11"
+                                    Click="CopyMarkdownClick"
+                                    ToolTip.Tip="Copia al portapapeles el contenido en texto Markdown del archivo" />
+                            <TextBlock Text="{Binding CharacterSummary}" VerticalAlignment="Center" Opacity="0.7"
                                        TextTrimming="CharacterEllipsis" />
                         </StackPanel>
-                        <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
-                            <Button Content="Cancelar" Padding="12,6" Click="CancelConvertClick"
-                                    IsVisible="{Binding Converter.IsConverting}" />
-                            <Button Classes="accent" Content="Convertir" Padding="16,6" MinWidth="104"
-                                    HorizontalContentAlignment="Center"
-                                    Command="{Binding Converter.ConvertAllCommand}"
-                                    IsEnabled="{Binding Converter.CanConvert}" />
+                        <StackPanel Grid.Column="1" Orientation="Horizontal" HorizontalAlignment="Right" Spacing="8" TextElement.FontSize="11">
+                            <TextBlock Text="Ancho de lectura" VerticalAlignment="Center" Opacity="0.7" />
+                            <!-- Slider de Fluent a escala 0,75 para que la barra quede baja sin recortarlo -->
+                            <LayoutTransformControl VerticalAlignment="Center">
+                                <LayoutTransformControl.LayoutTransform>
+                                    <ScaleTransform ScaleX="0.75" ScaleY="0.75" />
+                                </LayoutTransformControl.LayoutTransform>
+                                <Slider Name="WidthSlider" Width="190" Margin="0,-4"
+                                        Minimum="480" Maximum="2400" Value="1000" SmallChange="10" LargeChange="100"
+                                        ValueChanged="ViewerWidthChanged" />
+                            </LayoutTransformControl>
+                            <!-- Ancho escrito a mano: se aplica con Enter (Esc o salir sin Enter vuelve al valor actual) -->
+                            <StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
+                                <TextBox Name="WidthBox" Width="58" MinWidth="0" MinHeight="0" Padding="6,2" FontSize="11"
+                                         HorizontalContentAlignment="Right" VerticalContentAlignment="Center"
+                                         AutomationProperties.Name="Ancho de lectura en píxeles"
+                                         ToolTip.Tip="Escribe el ancho (480–2400) y presiona Enter"
+                                         KeyDown="WidthBoxKeyDown" LostFocus="WidthBoxLostFocus" />
+                                <TextBlock Text="px" VerticalAlignment="Center" Opacity="0.7" />
+                            </StackPanel>
                         </StackPanel>
                     </Grid>
-                </Grid>
+                </Border>
 
-                <md:MarkdownScrollViewer Name="Viewer" Markdown="{Binding NativeMarkdown}" AssetPathRoot="{Binding DocumentFolder}" SelectionEnabled="True"
-                                         SelectionBrush="{DynamicResource ViewerSelectionBrush}"
-                                         IsVisible="{Binding ShowNativeViewer}">
-                    <!-- Estilo tipo GitHub (claro/oscuro) en lugar del estilo propio de la librería.
-                         AppendixOfFluentTheme aporta el resaltado de sintaxis de los bloques de código. -->
-                    <md:MarkdownScrollViewer.MarkdownStyle>
-                        <Styles>
-                            <sh:AppendixOfFluentTheme />
-                            <StyleInclude Source="avares://MdViewer/Styles/GithubMarkdown.axaml" />
-                        </Styles>
-                    </md:MarkdownScrollViewer.MarkdownStyle>
-                </md:MarkdownScrollViewer>
+                <Border Classes="panel">
+                    <Panel>
+                        <Panel.Resources>
+                            <x:Double x:Key="ScrollBarSize">18</x:Double>
+                            <x:Double x:Key="ScrollBarThumbThickness">10</x:Double>
+                        </Panel.Resources>
 
-                <!-- Visor web: documentos con HTML (como en GitHub). El NativeWebView se crea aquí con el primer
-                     documento que lo necesita (MainWindow.WebViewer); su visibilidad la controla UpdateWebViewer -->
-                <Panel Name="WebHost" />
+                        <!-- Sin documento abierto: logo y nombre de la app al centro -->
+                        <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center" Spacing="16"
+                                    IsVisible="{Binding ShowEmptyState}">
+                            <Image Source="/Assets/app.ico" Width="160" Height="160" RenderOptions.BitmapInterpolationMode="HighQuality" />
+                            <TextBlock Text="MD Viewer" FontSize="32" FontWeight="SemiBold" HorizontalAlignment="Center" />
+                            <!-- Mensaje con los atajos dibujados como teclas (estilo WrapPanel.shortcutHint / Border.key) -->
+                            <WrapPanel Classes="shortcutHint" HorizontalAlignment="Center">
+                                <TextBlock Text="Crea" />
+                                <Border Classes="key"><TextBlock Text="Ctrl" /></Border>
+                                <TextBlock Classes="plus" Text="+" />
+                                <Border Classes="key"><TextBlock Text="N" /></Border>
+                                <TextBlock Classes="comma" Text="," />
+                                <TextBlock Text="Abre" />
+                                <Border Classes="key"><TextBlock Text="Ctrl" /></Border>
+                                <TextBlock Classes="plus" Text="+" />
+                                <Border Classes="key"><TextBlock Text="O" /></Border>
+                                <TextBlock Classes="comma" Text="," />
+                                <TextBlock Text="Convierte" />
+                                <Border Classes="key"><TextBlock Text="Ctrl" /></Border>
+                                <TextBlock Classes="plus" Text="+" />
+                                <Border Classes="key"><TextBlock Text="I" /></Border>
+                                <TextBlock Classes="comma" Text="," />
+                                <TextBlock Text="o Selecciona un Archivo para Iniciar a trabajar con Archivos MarkDown" TextWrapping="Wrap" />
+                            </WrapPanel>
+                        </StackPanel>
 
-                <ae:TextEditor Name="Editor" Document="{Binding Document}" Padding="8,8,0,0"
-                               ShowLineNumbers="True" WordWrap="True" FontSize="14"
-                               FontFamily="Cascadia Code,Consolas,Menlo,DejaVu Sans Mono,monospace"
-                               IsVisible="{Binding ShowEditor}" />
-            </Panel>
-            </Border>
+                        <!-- Conversor integrado bajo demanda (ConverterPanel se instancia la primera vez que se abre) -->
+                        <Panel Name="ConverterHost" IsVisible="{Binding IsConverterOpen}" />
+
+                        <!-- Visor nativo bajo demanda (NativeMarkdownHost se crea con el primer documento sin HTML) -->
+                        <Panel Name="ViewerHost" />
+
+                        <!-- Visor web: documentos con HTML (como en GitHub). El NativeWebView se crea aquí con el primer
+                        documento que lo necesita (WebMarkdownHost); su visibilidad la controla UpdateWebViewer -->
+                        <Panel Name="WebHost" />
+
+                        <!-- Editor bajo demanda (MarkdownEditorHost se crea la primera vez que se edita) -->
+                        <Panel Name="EditorHost" />
+                    </Panel>
+                </Border>
             </DockPanel>
         </SplitView>
     </DockPanel>

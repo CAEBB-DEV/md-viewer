@@ -42,6 +42,22 @@ public sealed class SpreadsheetConverterTests
         Assert.Contains("|Item|Total|\n|---|---|\n|Plan|42|", md);
     }
 
+    [Fact]
+    public async System.Threading.Tasks.Task SpreadsheetConverter_ConvertsXlsmAndCsvWithSemicolonAndQuotes()
+    {
+        using var tmp = new TempDir();
+        var xlsmPath = tmp.FilePath("macros.xlsm");
+        CreateSampleXlsx(xlsmPath);
+        var xlsmResult = await DocumentConverterService.ConvertAsync(xlsmPath);
+        Assert.Contains("|Producto|Precio|\n|---|---|\n|Teclado|25.5|", xlsmResult.Markdown);
+
+        var csvPath = tmp.FilePath("datos.csv");
+        File.WriteAllText(csvPath, "Nombre;Descripción;Monto\n\"Ana, López\";Servicio;120.50\n", Encoding.UTF8);
+        var csvResult = await DocumentConverterService.ConvertAsync(csvPath);
+        Assert.Empty(csvResult.Warnings);
+        Assert.Equal("|Nombre|Descripción|Monto|\n|---|---|---|\n|Ana, López|Servicio|120.50|", csvResult.Markdown);
+    }
+
     static void CreateSampleXlsx(string path)
     {
         using var doc = SpreadsheetDocument.Create(path, SpreadsheetDocumentType.Workbook);

@@ -9,7 +9,7 @@ using BinaryPptDoc = DocSharp.Binary.OpenXmlLib.PresentationML.PresentationDocum
 namespace MdViewer.Conversion;
 
 /// <summary>
-/// Convierte presentaciones PowerPoint binarias (.ppt) a Markdown mediante DocSharp.Binary -> PPTX en memoria.
+/// Convierte presentaciones PowerPoint binarias (.ppt y .pps) a Markdown mediante DocSharp.Binary -> PPTX en memoria.
 /// </summary>
 public static class PptConverter
 {
@@ -23,7 +23,7 @@ public static class PptConverter
 
         if (!DocConverter.IsOle2Header(header))
         {
-            throw new InvalidOperationException("El archivo .ppt no tiene una cabecera válida de PowerPoint 97-2003.");
+            throw new InvalidOperationException("El archivo PowerPoint no tiene una cabecera válida de PowerPoint 97-2003.");
         }
 
         try
@@ -32,8 +32,11 @@ public static class PptConverter
             using (var reader = new StructuredStorageReader(filePath))
             {
                 var pptDoc = new PowerpointDocument(reader);
+                var docType = Path.GetExtension(filePath).Equals(".pps", StringComparison.OrdinalIgnoreCase)
+                    ? PresentationDocumentType.Slideshow
+                    : DocSharp.Binary.PresentationMLMapping.Converter.DetectOutputType(pptDoc);
                 using var ms = new MemoryStream();
-                using (var outDoc = BinaryPptDoc.Create(ms, PresentationDocumentType.Presentation))
+                using (var outDoc = BinaryPptDoc.Create(ms, docType))
                 {
                     DocSharp.Binary.PresentationMLMapping.Converter.Convert(pptDoc, outDoc);
                 }
@@ -49,7 +52,7 @@ public static class PptConverter
         }
         catch (Exception ex)
         {
-            throw new InvalidOperationException($"No se pudo convertir el archivo .ppt: {ex.Message}", ex);
+            throw new InvalidOperationException($"No se pudo convertir el archivo PowerPoint: {ex.Message}", ex);
         }
     }
 }

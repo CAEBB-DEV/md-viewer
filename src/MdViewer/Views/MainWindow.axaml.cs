@@ -3,26 +3,20 @@ using System.Collections.Generic;
 using System.IO;
 using IOPath = System.IO.Path;
 using System.Linq;
+using System.Runtime.CompilerServices;
 using System.Threading.Tasks;
 using CommunityToolkit.Mvvm.Input;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
-using Avalonia.Controls.Shapes;
-using Avalonia.Media;
 using Avalonia.Input;
 using Avalonia.Input.Platform;
 using Avalonia.Interactivity;
-using Avalonia.Platform;
 using Avalonia.Platform.Storage;
 using Avalonia.Styling;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
-using AvaloniaEdit.TextMate;
-using ColorTextBlock.Avalonia;
-using MdViewer.Conversion;
 using MdViewer.ViewModels;
-using TextMateSharp.Grammars;
 
 namespace MdViewer.Views;
 
@@ -30,54 +24,48 @@ public partial class MainWindow : Window
 {
     const double NarrowWidth = 760;
 
-    // Resaltado del editor: las gramáticas se cargan en segundo plano al mostrar la ventana y se instalan en el
-    // editor la primera vez que se edita (hacerlo en el hilo de la interfaz retrasaba el arranque)
-    Task<RegistryOptions>? _registryTask;
-    RegistryOptions? _registry;
-    TextMate.Installation? _textMate;
+    static readonly string[] ConvertibleExtensions =
+    [
+        ".pdf",
+        ".doc", ".docx", ".rtf", ".odt",
+        ".ppt", ".pptx", ".pps", ".ppsx", ".odp",
+        ".xls", ".xlsx", ".xlsm", ".csv", ".ods",
+        ".html", ".htm", ".json", ".xml",
+    ];
+
     bool? _narrow;
     bool _closeConfirmed;
+    bool _filesMinHeightPending;
 
-    // Icono de copiar (dos hojas superpuestas, 16x16)
-    static readonly Geometry CopyIcon = Geometry.Parse(
-        "M5.5,1.5 H13.5 A1,1 0 0 1 14.5,2.5 V10.5 A1,1 0 0 1 13.5,11.5 H5.5 A1,1 0 0 1 4.5,10.5 V2.5 A1,1 0 0 1 5.5,1.5 Z " +
-        "M4.5,4.5 H2.5 A1,1 0 0 0 1.5,5.5 V13.5 A1,1 0 0 0 2.5,14.5 H10.5 A1,1 0 0 0 11.5,13.5 V11.5");
+    // Hosts creados bajo demanda: mantener solo interfaces aquí evita que el CLR cargue
+    // Markdown.Avalonia, AvaloniaEdit, TextMateSharp y NativeWebView durante el arranque.
+    INativeMarkdownHost? _nativeViewer;
+    IMarkdownEditorHost? _editor;
+    IWebMarkdownHost? _webViewer;
+    Control? _converterPanel;
 
-    // Markdown.Avalonia crea por código el botón de copiar de los bloques de código con el texto "Copy"
-    // (los estilos no pueden cambiarlo); al cargarse se reemplaza su contenido por el icono.
-    static MainWindow() => LoadedEvent.AddClassHandler<Button>((button, _) =>
-    {
-        if (!button.Classes.Contains("CopyButton") || button.Content is Avalonia.Controls.Shapes.Path) return;
-        var icon = new Avalonia.Controls.Shapes.Path { Data = CopyIcon, Width = 16, Height = 16, StrokeThickness = 1.4, StrokeLineCap = PenLineCap.Round };
-        icon.Bind(Shape.StrokeProperty, button.GetObservable(ForegroundProperty));
-        button.Content = icon;
-        // Valor local: los estilos de la librería ganan al de App.axaml (mano en todos los botones)
-        button.Cursor = new Cursor(StandardCursorType.Hand);
-        ToolTip.SetTip(button, "Copiar");
-    });
+    string? _webRendered; // Markdown que tiene cargado el visor web
 
     public MainWindow()
     {
         InitializeComponent();
 
-        Opened += (_, _) => _registryTask ??= Task.Run(() => new RegistryOptions(ThemeName.LightPlus));
-        ActualThemeVariantChanged += (_, _) => ApplyEditorTheme();
+        ActualThemeVariantChanged += (_, _) => OnThemeChanged();
         ApplyExplorerLayout();
-        // LayoutUpdated += (_, _) => UpdateFilesMinHeight(); // se disparaba en cada pasada de layout: ver QueueFilesMinHeight
         ShowWidth();
-        // Ctrl+O / Ctrl+N: lo mismo que los botones Abrir y Crear de Archivos (en código: un binding desde
-        // Window.KeyBindings no llega a la ventana)
+
+        // Ctrl+O / Ctrl+N / Ctrl+I: atajos de abrir, crear y convertir
         KeyBindings.Add(new KeyBinding
         {
             Gesture = new KeyGesture(Key.O, KeyModifiers.Control),
             Command = new RelayCommand(() => AddFile(null, new RoutedEventArgs())),
         });
-        KeyBindings.Add(new KeyBinding // Ctrl+N: crear archivo nuevo
+        KeyBindings.Add(new KeyBinding
         {
             Gesture = new KeyGesture(Key.N, KeyModifiers.Control),
             Command = new RelayCommand(() => CreateFile(null, new RoutedEventArgs())),
         });
-        KeyBindings.Add(new KeyBinding // Ctrl+I: abrir/cerrar conversor integrado (PDF/Office a Markdown)
+        KeyBindings.Add(new KeyBinding
         {
             Gesture = new KeyGesture(Key.I, KeyModifiers.Control),
             Command = new RelayCommand(() =>
@@ -93,79 +81,110 @@ public partial class MainWindow : Window
                 e.Handled = true;
             }
         };
+
         AddHandler(DragDrop.DragOverEvent, MainDragOver);
         AddHandler(DragDrop.DropEvent, MainDrop);
+
         foreach (var tree in new[] { FilesTree, FoldersTree })
         {
             tree.AddHandler(TappedEvent, ExplorerTapped);
             tree.AddHandler(DoubleTappedEvent, ExplorerDoubleTapped, handledEventsToo: true); // aunque el TreeViewItem lo marque
         }
-        Viewer.AddHandler(KeyDownEvent, CopyViewerSelection, RoutingStrategies.Tunnel);
-        Viewer.AddHandler(PointerPressedEvent, SelectWordOrParagraph, RoutingStrategies.Tunnel);
-        Viewer.AddHandler(PointerReleasedEvent, KeepMultiClickSelection, RoutingStrategies.Tunnel);
-        Viewer.PropertyChanged += (_, e) =>
+
+        Split.PropertyChanged += (_, e) =>
         {
-            if (e.Property.Name == "Markdown") Dispatcher.UIThread.Post(ApplyViewerWidth, DispatcherPriority.Loaded);
+            if (e.Property == SplitView.IsPaneOpenProperty || e.Property == SplitView.DisplayModeProperty)
+                UpdateWebViewer();
         };
-        SetupWebViewer();
     }
 
     MainViewModel Vm => (MainViewModel)DataContext!;
 
-    // ---------- Visor web: documentos con HTML (los demás usan el visor nativo, más rápido) ----------
-
-    string? _webRendered;          // Markdown que tiene cargado el visor web
-    bool _webExpectNavigation;     // la próxima navegación es la página generada (no un clic en un enlace)
-
     bool IsDark => ActualThemeVariant == ThemeVariant.Dark;
 
-    // Se crea con el primer documento con HTML: iniciar el navegador del sistema es lo más lento del arranque
-    // (en Linux carga GTK y WebKitGTK y lanza sus procesos), y la mayoría de los documentos no lo necesitan.
-    NativeWebView? _webViewer;
-    NativeWebView WebViewer => _webViewer ??= CreateWebViewer();
-
-    void SetupWebViewer()
+    void OnThemeChanged()
     {
-        Split.PropertyChanged += (_, e) =>
-        {
-            if (e.Property == SplitView.IsPaneOpenProperty || e.Property == SplitView.DisplayModeProperty) UpdateWebViewer();
-        };
-        ActualThemeVariantChanged += (_, _) =>
-        {
-            if (_webViewer?.IsVisible == true) _ = _webViewer.InvokeScript($"setTheme({(IsDark ? "true" : "false")})");
-            else _webRendered = null; // se vuelve a generar con el tema nuevo la próxima vez que se muestre
-        };
+        _editor?.ApplyTheme(IsDark);
+        if (_webViewer?.IsVisible == true) _webViewer.SetTheme(IsDark);
+        else _webRendered = null;
     }
 
-    NativeWebView CreateWebViewer()
+    // ---------- Hosts bajo demanda (NoInlining impide que el JIT cargue los ensamblados en el ctor de MainWindow) ----------
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    INativeMarkdownHost EnsureNativeViewer()
     {
-        var web = new NativeWebView { IsVisible = false };
-        web.Bind(NativeWebView.BackgroundProperty, this.GetObservable(BackgroundProperty));
-        // Datos del navegador en la carpeta del usuario (Program Files no permite escribir)
-        web.EnvironmentRequested += (_, e) =>
+        if (_nativeViewer is not null) return _nativeViewer;
+        _nativeViewer = new NativeMarkdownHost(() => Clipboard, () => WidthSlider.Value);
+        ViewerHost.Children.Add(_nativeViewer.Control);
+        return _nativeViewer;
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    IMarkdownEditorHost EnsureEditor()
+    {
+        if (_editor is not null) return _editor;
+        _editor = new MarkdownEditorHost(IsDark);
+        EditorHost.Children.Add(_editor.Control);
+        return _editor;
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    IWebMarkdownHost EnsureWebViewer()
+    {
+        if (_webViewer is not null) return _webViewer;
+        _webViewer = new WebMarkdownHost(this, OpenLink);
+        WebHost.Children.Add(_webViewer.Control);
+        return _webViewer;
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    void EnsureConverterPanel()
+    {
+        if (_converterPanel is not null) return;
+        _converterPanel = new ConverterPanel();
+        ConverterHost.Children.Add(_converterPanel);
+    }
+
+    void UpdateConverterPanel()
+    {
+        if (DataContext is not MainViewModel vm) return;
+        if (vm.IsConverterOpen) EnsureConverterPanel();
+    }
+
+    void UpdateNativeViewer()
+    {
+        if (DataContext is not MainViewModel vm) return;
+        if (vm.ShowNativeViewer)
         {
-            e.EnableDevTools = false;
-            if (e is WindowsWebView2EnvironmentRequestedEventArgs windows)
-                windows.UserDataFolder = IOPath.Combine(
-                    Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "MdViewer", "WebView2");
-        };
-        web.NavigationStarted += (_, e) =>
+            var viewer = EnsureNativeViewer();
+            viewer.SetContent(vm.NativeMarkdown, vm.DocumentFolder);
+            viewer.IsVisible = true;
+        }
+        else if (_nativeViewer is not null)
         {
-            if (_webExpectNavigation) { _webExpectNavigation = false; return; }
-            e.Cancel = true;
-            if (e.Request is { } uri) OpenLink(uri);
-        };
-        web.NewWindowRequested += (_, e) =>
+            _nativeViewer.IsVisible = false;
+        }
+    }
+
+    void UpdateEditor()
+    {
+        if (DataContext is not MainViewModel vm) return;
+        if (vm.ShowEditor)
         {
-            e.Handled = true;
-            if (e.Request is { } uri) OpenLink(uri);
-        };
-        WebHost.Children.Add(web);
-        return web;
+            var editor = EnsureEditor();
+            editor.ShowNode(vm.ActiveNode, vm.NotifyNodeEdited);
+            editor.IsVisible = true;
+        }
+        else if (_editor is not null)
+        {
+            _editor.IsVisible = false;
+        }
     }
 
     // Muestra el visor web cuando el documento tiene HTML y lo carga si cambió. Es una ventana nativa del sistema
     // (se dibuja encima de todo), así que se oculta mientras el explorador se superpone en ventanas angostas.
+    [MethodImpl(MethodImplOptions.NoInlining)]
     void UpdateWebViewer()
     {
         if (DataContext is not MainViewModel vm) return;
@@ -175,8 +194,8 @@ public partial class MainWindow : Window
             try
             {
                 _webRendered = vm.Markdown;
-                _webExpectNavigation = true;
-                WebViewer.Navigate(MarkdownHtml.WritePage(vm.Markdown, vm.DocumentFolder, IsDark, Math.Round(WidthSlider.Value / 2) * 2));
+                var web = EnsureWebViewer();
+                web.Navigate(MarkdownHtml.WritePage(vm.Markdown, vm.DocumentFolder, IsDark, Math.Round(WidthSlider.Value / 2) * 2));
             }
             catch (Exception)
             {
@@ -193,8 +212,7 @@ public partial class MainWindow : Window
     {
         if (uri.Fragment.Length > 1 && (!uri.IsFile || Directory.Exists(uri.LocalPath)))
         {
-            var id = System.Text.Json.JsonSerializer.Serialize(Uri.UnescapeDataString(uri.Fragment[1..]));
-            await WebViewer.InvokeScript($"document.getElementById({id})?.scrollIntoView()");
+            if (_webViewer is not null) await _webViewer.ScrollToAnchorAsync(uri.Fragment[1..]);
         }
         else if (uri.IsFile && IOPath.GetExtension(uri.LocalPath).Equals(".md", StringComparison.OrdinalIgnoreCase))
             Vm.OpenExternal(uri.LocalPath);
@@ -218,9 +236,6 @@ public partial class MainWindow : Window
             _restoreState = state;
     }
 
-    void ApplyEditorTheme() =>
-        _textMate?.SetTheme(_registry!.LoadTheme(ActualThemeVariant == ThemeVariant.Dark ? ThemeName.DarkPlus : ThemeName.LightPlus));
-
     void ToggleTheme(object? sender, RoutedEventArgs e) =>
         Application.Current!.RequestedThemeVariant =
             ActualThemeVariant == ThemeVariant.Dark ? ThemeVariant.Light : ThemeVariant.Dark;
@@ -229,53 +244,10 @@ public partial class MainWindow : Window
 
     async void ShowAbout(object? sender, RoutedEventArgs e) => await new AboutWindow().ShowDialog(this);
 
-    void CloseConverterClick(object? sender, RoutedEventArgs e)
-    {
-        if (!Vm.Converter.IsConverting) Vm.IsConverterOpen = false;
-    }
-
-    void CancelConvertClick(object? sender, RoutedEventArgs e) => Vm.Converter.CancelConversion();
-
-    async void PickConvertFilesClick(object? sender, RoutedEventArgs e)
-    {
-        var files = await StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions
-        {
-            Title = "Seleccionar documentos para convertir a Markdown",
-            AllowMultiple = true,
-            FileTypeFilter =
-            [
-                new FilePickerFileType("Documentos compatibles")
-                {
-                    Patterns = ["*.pdf", "*.doc", "*.docx", "*.ppt", "*.pptx", "*.xls", "*.xlsx"]
-                },
-                new FilePickerFileType("PDF") { Patterns = ["*.pdf"] },
-                new FilePickerFileType("Word") { Patterns = ["*.doc", "*.docx"] },
-                new FilePickerFileType("PowerPoint") { Patterns = ["*.ppt", "*.pptx"] },
-                new FilePickerFileType("Excel") { Patterns = ["*.xls", "*.xlsx"] },
-            ],
-        });
-
-        Vm.Converter.AddPaths(files.Select(f => f.TryGetLocalPath()).OfType<string>());
-    }
-
-    async void PickConvertFolderClick(object? sender, RoutedEventArgs e)
-    {
-        var folders = await StorageProvider.OpenFolderPickerAsync(new FolderPickerOpenOptions
-        {
-            Title = "Seleccionar carpeta con documentos",
-            AllowMultiple = true,
-        });
-
-        Vm.Converter.AddPaths(folders.Select(f => f.TryGetLocalPath()).OfType<string>());
-    }
-
     async void CopyMarkdownClick(object? sender, RoutedEventArgs e)
     {
         if (Clipboard is null || string.IsNullOrEmpty(Vm.Markdown)) return;
         await Clipboard.SetTextAsync(Vm.Markdown);
-        CopyMdButton.Content = "¡Copiado!";
-        await Task.Delay(1200);
-        CopyMdButton.Content = "Copiar MD";
     }
 
     void MainDragOver(object? sender, DragEventArgs e)
@@ -296,11 +268,12 @@ public partial class MainWindow : Window
 
         foreach (var path in items.Select(f => f.TryGetLocalPath()).OfType<string>())
         {
-            if (Directory.Exists(path) || DocumentConverterService.IsSupported(path))
+            var ext = IOPath.GetExtension(path);
+            if (Directory.Exists(path) || Array.Exists(ConvertibleExtensions, x => string.Equals(x, ext, StringComparison.OrdinalIgnoreCase)))
             {
                 convertible.Add(path);
             }
-            else if (IOPath.GetExtension(path).Equals(".md", StringComparison.OrdinalIgnoreCase))
+            else if (ext.Equals(".md", StringComparison.OrdinalIgnoreCase))
             {
                 mdFiles.Add(path);
             }
@@ -329,7 +302,7 @@ public partial class MainWindow : Window
     void CreateFile(object? sender, RoutedEventArgs e)
     {
         Vm.NewDocument();
-        Dispatcher.UIThread.Post(() => Editor.Focus(), DispatcherPriority.Loaded);
+        Dispatcher.UIThread.Post(() => _editor?.Focus(), DispatcherPriority.Loaded);
     }
 
     // Guardar un documento nuevo: el diálogo de guardar elige carpeta y nombre (.md)
@@ -394,15 +367,22 @@ public partial class MainWindow : Window
         QueueFilesMinHeight();
     }
 
-    // Recalcula el alto mínimo de Archivos después del layout (al abrir/cerrar archivos, cambiar el tamaño de la
-    // ventana o plegar Carpetas), en lugar de en cada LayoutUpdated
-    void QueueFilesMinHeight() => Dispatcher.UIThread.Post(UpdateFilesMinHeight, DispatcherPriority.Background);
+    // Recalcula el alto mínimo de Archivos después del layout (coalescido para evitar pasadas repetidas al iniciar)
+    void QueueFilesMinHeight()
+    {
+        if (_filesMinHeightPending) return;
+        _filesMinHeightPending = true;
+        Dispatcher.UIThread.Post(() =>
+        {
+            _filesMinHeightPending = false;
+            UpdateFilesMinHeight();
+        }, DispatcherPriority.Background);
+    }
 
     // Archivos nunca tapa un archivo abierto: su alto mínimo es el que necesita para mostrarlos todos (crece al abrir
     // más y el separador no lo deja bajar de ahí). Tope: Carpetas conserva su mínimo; si no caben, Archivos se desplaza.
     void UpdateFilesMinHeight()
     {
-        // Alto de las filas (no el del área desplazable, que se estira hasta llenar el panel)
         var rows = FilesTree.GetRealizedContainers().ToList();
         var content = FilesHint.IsVisible
             ? FilesHint.Bounds.Height + FilesHint.Margin.Top + FilesHint.Margin.Bottom
@@ -469,12 +449,12 @@ public partial class MainWindow : Window
         Split.IsPaneOpen = !narrow;
     }
 
-    // Barra inferior: ancho máximo del texto en el visor (lo usa Styles/GithubMarkdown.axaml)
+    // Barra inferior: ancho máximo del texto en el visor
     void ViewerWidthChanged(object? sender, RangeBaseValueChangedEventArgs e)
     {
         ShowWidth();
-        ApplyViewerWidth();
-        if (_webViewer?.IsVisible == true) _ = _webViewer.InvokeScript($"setWidth({Math.Round(e.NewValue / 2) * 2})");
+        _nativeViewer?.ApplyWidth(e.NewValue);
+        if (_webViewer?.IsVisible == true) _webViewer.SetWidth(e.NewValue);
         else _webRendered = null; // se vuelve a generar con el ancho nuevo la próxima vez que se muestre
     }
 
@@ -504,155 +484,37 @@ public partial class MainWindow : Window
     // Salir del cuadro sin Enter descarta lo escrito
     void WidthBoxLostFocus(object? sender, FocusChangedEventArgs e) => ShowWidth();
 
-    bool _multiClick;
-
-    // Visor: doble clic selecciona la palabra y triple clic el párrafo (Markdown.Avalonia solo trae arrastrar).
-    // Se trabaja sobre la selección de la librería, así Ctrl+C la copia igual.
-    void SelectWordOrParagraph(object? sender, PointerPressedEventArgs e)
-    {
-        _multiClick = false;
-        if (e.ClickCount < 2 || !e.GetCurrentPoint(Viewer).Properties.IsLeftButtonPressed) return;
-
-        try
-        {
-            // Los bloques de texto no reciben el puntero (la librería lo maneja a nivel de documento),
-            // así que se busca el bloque cuyos límites contienen el clic.
-            var blocks = Viewer.GetVisualDescendants().OfType<CTextBlock>().ToList();
-            var block = blocks.FirstOrDefault(b => !b.Classes.Contains("ListMarker") && new Rect(b.Bounds.Size).Contains(e.GetPosition(b)));
-            if (block is null) return;
-
-            foreach (var other in blocks) other.ClearSelection();
-            var text = block.Text;
-            if (string.IsNullOrEmpty(text)) return;
-
-            if (e.ClickCount >= 3)
-            {
-                // Triple clic: selecciona el párrafo completo.
-                // Si el bloque contiene decoradores al final (enlaces, negrita, código), ColorTextBlock
-                // puede fallar en text.Length exacto; capturamos y ajustamos al límite seguro.
-                try
-                {
-                    block.Select(0, text.Length);
-                }
-                catch (ArgumentOutOfRangeException)
-                {
-                    if (text.Length > 1)
-                        block.Select(0, text.Length - 1);
-                }
-            }
-            else
-            {
-                // Doble clic: selecciona la palabra bajo el cursor.
-                var point = e.GetPosition(block);
-                try
-                {
-                    block.Select(block.CalcuatePointerFrom(point.X, point.Y), block.GetEnd());
-                }
-                catch (Exception)
-                {
-                    return; // Si el cálculo del glifo inicial falla sobre un elemento gráfico, salimos seguros
-                }
-
-                var index = Math.Clamp(block.Selection?.From ?? 0, 0, text.Length);
-                int start = index, end = index;
-                while (start > 0 && IsWordChar(text[start - 1])) start--;
-                while (end < text.Length && IsWordChar(text[end])) end++;
-
-                if (end > start)
-                {
-                    try
-                    {
-                        block.Select(start, end);
-                    }
-                    catch (ArgumentOutOfRangeException)
-                    {
-                        // Fallback seguro si 'end' coincide con el límite exacto del decorador
-                        if (end - 1 > start)
-                            block.Select(start, end - 1);
-                        else
-                            block.ClearSelection();
-                    }
-                }
-                else
-                {
-                    block.ClearSelection();
-                }
-            }
-
-            _multiClick = true;
-            e.Handled = true;
-        }
-        catch (Exception)
-        {
-            // Salvaguarda global: garantiza que ningún fallo visual tumbe la aplicación
-            _multiClick = false;
-        }
-    }
-
-    // Evita que la librería, al soltar el botón, reemplace la selección del doble/triple clic
-    void KeepMultiClickSelection(object? sender, PointerReleasedEventArgs e)
-    {
-        if (!_multiClick) return;
-        _multiClick = false;
-        e.Handled = true;
-    }
-
-    static bool IsWordChar(char c) => char.IsLetterOrDigit(c) || c == '_';
-
-    // Ctrl+C en el visor. Markdown.Avalonia (CTextBlock.GetSelectedText) omite el código en línea y los
-    // enlaces, así que el texto se arma aquí con las posiciones de la selección sobre el texto completo.
-    async void CopyViewerSelection(object? sender, KeyEventArgs e)
-    {
-        if (e.Key != Key.C || !e.KeyModifiers.HasFlag(KeyModifiers.Control) || Clipboard is null) return;
-        var parts = new List<string>();
-        foreach (var element in Viewer.GetVisualDescendants())
-        {
-            if (element is CTextBlock { Selection: { } sel } block && sel.To > sel.From && !block.Classes.Contains("ListMarker"))
-                parts.Add(block.Text[sel.From..Math.Min(sel.To, block.Text.Length)]);
-            else if (element is AvaloniaEdit.TextEditor { SelectionLength: > 0 } code)
-                parts.Add(code.SelectedText);
-        }
-        if (parts.Count == 0) return;
-        e.Handled = true;
-        await Clipboard.SetTextAsync(string.Join(Environment.NewLine, parts));
-    }
-
-    // El ancho se asigna directo al panel del documento (una sola propiedad) para que arrastrar sea fluido.
-    // Markdown.Avalonia recrea ese panel al cargar otro contenido, por eso se reaplica cuando cambia el Markdown.
-    void ApplyViewerWidth()
-    {
-        if (Viewer is null || WidthSlider is null) return;
-        var panel = Viewer.GetVisualDescendants().OfType<StackPanel>()
-            .FirstOrDefault(p => p.Classes.Contains("Markdown_Avalonia_MarkdownViewer"));
-        // Ancho par: al centrar, cada lado se mueve un píxel entero y el texto no "tiembla" por redondeo
-        if (panel is not null) panel.MaxWidth = Math.Round(WidthSlider.Value / 2) * 2;
-    }
-
     protected override void OnDataContextChanged(EventArgs e)
     {
         base.OnDataContextChanged(e);
         if (DataContext is not MainViewModel vm) return;
         vm.ConfirmUnsaved = AskUnsavedAsync;
-        vm.Files.CollectionChanged += (_, _) => QueueFilesMinHeight();
-        QueueFilesMinHeight(); // los archivos que se recuerdan de la sesión anterior ya están cargados
         vm.AskSavePath = AskSavePathAsync;
+        vm.ExternalContentReloaded = (node, text) => _editor?.SyncExternalText(node, text);
+        vm.Files.CollectionChanged += (_, _) => QueueFilesMinHeight();
+        QueueFilesMinHeight();
         vm.PropertyChanged += (_, p) =>
         {
-            if (p.PropertyName is nameof(MainViewModel.ShowWebViewer) or nameof(MainViewModel.Markdown)) UpdateWebViewer();
-            if (p.PropertyName == nameof(MainViewModel.IsEditing) && vm.IsEditing) InstallEditorHighlighting();
+            switch (p.PropertyName)
+            {
+                case nameof(MainViewModel.IsConverterOpen):
+                    UpdateConverterPanel();
+                    break;
+                case nameof(MainViewModel.ShowNativeViewer):
+                case nameof(MainViewModel.NativeMarkdown):
+                case nameof(MainViewModel.DocumentFolder):
+                    UpdateNativeViewer();
+                    break;
+                case nameof(MainViewModel.ShowEditor):
+                case nameof(MainViewModel.ActiveNode):
+                    UpdateEditor();
+                    break;
+                case nameof(MainViewModel.ShowWebViewer):
+                case nameof(MainViewModel.Markdown):
+                    UpdateWebViewer();
+                    break;
+            }
         };
-    }
-
-    // Resaltado de sintaxis Markdown en el editor, con colores según el tema
-    async void InstallEditorHighlighting()
-    {
-        if (_textMate is not null) return;
-        var registry = await (_registryTask ??= Task.Run(() => new RegistryOptions(ThemeName.LightPlus)));
-        if (_textMate is not null) return; // se instaló mientras se esperaba
-        _registry = registry;
-        _textMate = Editor.InstallTextMate(registry);
-        _textMate.SetGrammar(registry.GetScopeByLanguageId("markdown"));
-        ApplyEditorTheme();
     }
 
     // Al cerrar con cambios pendientes, pregunta; nunca guarda por su cuenta

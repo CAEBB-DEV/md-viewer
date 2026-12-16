@@ -12,29 +12,25 @@ namespace MdViewer.Tests;
 public sealed class DocumentConverterServiceTests
 {
     [Fact]
-    public void IsSupported_RecognizesAllSevenFormatsCaseInsensitively()
+    public void IsSupported_RecognizesAllSupportedFormatsCaseInsensitively()
     {
-        foreach (var ext in new[] { ".pdf", ".doc", ".docx", ".ppt", ".pptx", ".xls", ".xlsx", ".PDF", ".Docx" })
+        foreach (var ext in new[]
+        {
+            ".pdf", ".doc", ".docx", ".rtf", ".odt",
+            ".ppt", ".pptx", ".pps", ".ppsx", ".odp",
+            ".xls", ".xlsx", ".xlsm", ".csv", ".ods",
+            ".html", ".htm", ".json", ".xml",
+            ".PDF", ".Docx", ".JSON",
+        })
         {
             Assert.True(DocumentConverterService.IsSupported("archivo" + ext));
         }
 
         Assert.False(DocumentConverterService.IsSupported("archivo.md"));
         Assert.False(DocumentConverterService.IsSupported("archivo.txt"));
+        Assert.False(DocumentConverterService.IsSupported("archivo.pages"));
+        Assert.False(DocumentConverterService.IsSupported("archivo.pdfa"));
         Assert.False(DocumentConverterService.IsSupported(null));
-    }
-
-    [Fact]
-    public void ResolveOutputPath_AvoidsCollisionsUnlessOverwriteIsTrue()
-    {
-        using var tmp = new TempDir();
-        var src = tmp.FilePath("contrato.pdf");
-        File.WriteAllText(src, "dummy");
-        var existingMd = tmp.FilePath("contrato.md");
-        File.WriteAllText(existingMd, "previo");
-
-        Assert.Equal(tmp.FilePath("contrato (2).md"), DocumentConverterService.ResolveOutputPath(src, null, overwrite: false));
-        Assert.Equal(existingMd, DocumentConverterService.ResolveOutputPath(src, null, overwrite: true));
     }
 
     [Fact]
@@ -54,7 +50,7 @@ public sealed class DocumentConverterServiceTests
     }
 
     [Fact]
-    public async Task ConvertAsync_ProducesValidResultWithMetricsAndNoHtmlTags()
+    public async Task ConvertAsync_ProducesValidResultWithoutWarnings()
     {
         using var tmp = new TempDir();
         var path = tmp.FilePath("guia.docx");
@@ -65,12 +61,10 @@ public sealed class DocumentConverterServiceTests
                 new Paragraph(new Run(new Text("Contenido conciso para IA.")))));
         }
 
-        var result = await DocumentConverterService.ConvertAsync(path, new ConversionOptions { IncludeSourceHeader = true });
+        var result = await DocumentConverterService.ConvertAsync(path);
 
-        Assert.Equal("# guia\n\nContenido conciso para IA.", result.Markdown);
-        Assert.True(result.SourceBytes > 0);
-        Assert.True(result.MarkdownBytes > 0);
-        Assert.True(result.EstimatedTokens > 0);
+        Assert.Equal(Path.GetFullPath(path), result.SourcePath);
+        Assert.Equal("Contenido conciso para IA.", result.Markdown);
         Assert.Empty(result.Warnings);
     }
 }

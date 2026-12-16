@@ -25,7 +25,7 @@ public static class DocConverter
 
         if (IsRtfHeader(header))
         {
-            return ExtractRtfText(filePath);
+            return RtfConverter.Convert(filePath, options, warnings);
         }
 
         if (!IsOle2Header(header))
@@ -79,113 +79,4 @@ public static class DocConverter
     static bool IsRtfHeader(byte[] header) =>
         header.Length >= 5 &&
         header[0] == '{' && header[1] == '\\' && header[2] == 'r' && header[3] == 't' && header[4] == 'f';
-
-    static string ExtractRtfText(string filePath)
-    {
-        var rtf = File.ReadAllText(filePath, Encoding.Latin1);
-        var cp1252 = Encoding.GetEncoding(1252);
-        var sb = new StringBuilder();
-        var skipStack = new Stack<bool>();
-        var skipCurrent = false;
-        var i = 0;
-
-        while (i < rtf.Length)
-        {
-            var c = rtf[i];
-            if (c == '{')
-            {
-                skipStack.Push(skipCurrent);
-                i++;
-                continue;
-            }
-            if (c == '}')
-            {
-                skipCurrent = skipStack.Count > 0 && skipStack.Pop();
-                i++;
-                continue;
-            }
-
-            if (c == '\\')
-            {
-                i++;
-                if (i >= rtf.Length) break;
-
-                var next = rtf[i];
-                if (next is '\\' or '{' or '}')
-                {
-                    if (!skipCurrent) sb.Append(next);
-                    i++;
-                    continue;
-                }
-                if (next == '\'')
-                {
-                    if (i + 2 < rtf.Length &&
-                        byte.TryParse(rtf.AsSpan(i + 1, 2), System.Globalization.NumberStyles.HexNumber, null, out var b))
-                    {
-                        if (!skipCurrent) sb.Append(cp1252.GetString([b]));
-                        i += 3;
-                    }
-                    else i++;
-                    continue;
-                }
-                if (next == '~')
-                {
-                    if (!skipCurrent) sb.Append(' ');
-                    i++;
-                    continue;
-                }
-                if (next == '*')
-                {
-                    skipCurrent = true;
-                    i++;
-                    continue;
-                }
-
-                var wordStart = i;
-                while (i < rtf.Length && char.IsLetter(rtf[i])) i++;
-                var word = rtf[wordStart..i];
-
-                var numStart = i;
-                if (i < rtf.Length && (rtf[i] == '-' || char.IsDigit(rtf[i])))
-                {
-                    i++;
-                    while (i < rtf.Length && char.IsDigit(rtf[i])) i++;
-                }
-                var numStr = rtf[numStart..i];
-                if (i < rtf.Length && rtf[i] == ' ') i++;
-
-                if (word is "fonttbl" or "colortbl" or "stylesheet" or "info" or "pict" or "object" or "header" or "footer")
-                {
-                    skipCurrent = true;
-                }
-                else if (!skipCurrent)
-                {
-                    switch (word)
-                    {
-                        case "par":
-                        case "line":
-                            sb.Append("\n\n");
-                            break;
-                        case "tab":
-                            sb.Append(' ');
-                            break;
-                        case "u" when int.TryParse(numStr, out var codePoint):
-                            if (codePoint < 0) codePoint += 65536;
-                            sb.Append((char)codePoint);
-                            if (i < rtf.Length && rtf[i] == '?') i++;
-                            break;
-                    }
-                }
-                continue;
-            }
-
-            if (c is not '\r' and not '\n' && !skipCurrent)
-            {
-                sb.Append(c);
-            }
-            i++;
-        }
-
-        return sb.ToString();
-    }
 }

@@ -13,13 +13,19 @@ namespace MdViewer;
 /// </summary>
 static partial class MarkdownHtml
 {
-    // Mismo dialecto que GitHub: tablas, listas de tareas, notas al pie, alertas [!NOTE], ~sub~ ^sup^ ==mark==,
-    // autoenlaces y anclas de títulos con el formato de GitHub (#características).
-    static readonly MarkdownPipeline Pipeline = new MarkdownPipelineBuilder()
-        .UseAutoIdentifiers(AutoIdentifierOptions.GitHub)
-        .UseAdvancedExtensions()
-        .UseAlertBlocks()
-        .Build();
+    // Se encapsula Markdig en una clase anidada para que consultar ContainsHtml en documentos sin HTML no cargue Markdig.dll.
+    static class Renderer
+    {
+        // Mismo dialecto que GitHub: tablas, listas de tareas, notas al pie, alertas [!NOTE], ~sub~ ^sup^ ==mark==,
+        // autoenlaces y anclas de títulos con el formato de GitHub (#características).
+        static readonly MarkdownPipeline Pipeline = new MarkdownPipelineBuilder()
+            .UseAutoIdentifiers(AutoIdentifierOptions.GitHub)
+            .UseAdvancedExtensions()
+            .UseAlertBlocks()
+            .Build();
+
+        internal static string ToHtml(string markdown) => Markdig.Markdown.ToHtml(markdown, Pipeline);
+    }
 
     // Solo el script propio de la página puede ejecutarse: los <script> y on...= dentro del .md quedan bloqueados.
     static readonly string Nonce = Guid.NewGuid().ToString("N");
@@ -36,6 +42,10 @@ static partial class MarkdownHtml
         window.setWidth = px => document.documentElement.style.setProperty('--max-width', px + 'px');
         const icon = '<svg viewBox="0 0 16 16"><path d="M5.5,1.5H13.5A1,1 0 0 1 14.5,2.5V10.5A1,1 0 0 1 13.5,11.5H5.5A1,1 0 0 1 4.5,10.5V2.5A1,1 0 0 1 5.5,1.5Z M4.5,4.5H2.5A1,1 0 0 0 1.5,5.5V13.5A1,1 0 0 0 2.5,14.5H10.5A1,1 0 0 0 11.5,13.5V11.5"/></svg>';
         for (const pre of document.querySelectorAll('pre')) {
+          const wrap = document.createElement('div');
+          wrap.className = 'code-block';
+          const bar = document.createElement('div');
+          bar.className = 'code-toolbar';
           const button = document.createElement('button');
           button.className = 'copy'; button.title = 'Copiar'; button.innerHTML = icon;
           button.onclick = () => {
@@ -43,7 +53,9 @@ static partial class MarkdownHtml
             text.value = (pre.querySelector('code') ?? pre).innerText;
             document.body.append(text); text.select(); document.execCommand('copy'); text.remove();
           };
-          pre.append(button);
+          bar.append(button);
+          pre.parentNode.insertBefore(wrap, pre);
+          wrap.append(bar, pre);
         }
         """;
 
@@ -74,17 +86,20 @@ static partial class MarkdownHtml
         return new Uri(page);
     }
 
-    static string ToHtml(string markdown, string baseHref, bool dark, double maxWidth) => $$"""
+    static string ToHtml(string markdown, string baseHref, bool dark, double maxWidth) =>
+        ToHtml(markdown, Css.Value, baseHref, dark, maxWidth);
+
+    internal static string ToHtml(string markdown, string css, string baseHref, bool dark, double maxWidth) => $$"""
         <!DOCTYPE html>
         <html data-theme="{{(dark ? "dark" : "light")}}" style="--max-width:{{maxWidth:0}}px">
         <head>
         <meta charset="utf-8">
         {{baseHref}}
         <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src * data: file:; media-src * file:; style-src 'unsafe-inline'; script-src 'nonce-{{Nonce}}'">
-        <style>{{Css.Value}}</style>
+        <style>{{css}}</style>
         </head>
         <body>
-        {{Markdig.Markdown.ToHtml(markdown, Pipeline)}}
+        {{Renderer.ToHtml(markdown)}}
         <script nonce="{{Nonce}}">{{Script}}</script>
         </body>
         </html>
