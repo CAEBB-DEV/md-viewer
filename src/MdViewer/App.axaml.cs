@@ -1,3 +1,4 @@
+using System.Threading.Tasks;
 using Avalonia;
 using Avalonia.Controls.ApplicationLifetimes;
 using Avalonia.Markup.Xaml;
@@ -26,10 +27,18 @@ public partial class App : Application
             // La lista del explorador y el archivo recibido se cargan después de mostrar la ventana
             // para que el primer cuadro aparezca de inmediato.
             var initialFile = desktop.Args is [var file, ..] ? file : null;
-            window.Opened += (_, _) => Dispatcher.UIThread.Post(() =>
+            window.Opened += (_, _) => Dispatcher.UIThread.Post(async () =>
             {
-                _ = vm.LoadSavedExplorerAsync();
-                if (initialFile is not null) vm.OpenExternal(initialFile);
+                await vm.LoadSavedExplorerAsync();
+                if (initialFile is not null)
+                {
+                    vm.OpenExternal(initialFile);
+                }
+                else
+                {
+                    await Task.Delay(400);
+                    Dispatcher.UIThread.Post(window.WarmUpNativeViewer, DispatcherPriority.ApplicationIdle);
+                }
             }, DispatcherPriority.Background);
 
             // Archivos abiertos mientras la app ya está abierta (los envía la nueva instancia antes de cerrarse)

@@ -29,17 +29,32 @@ internal interface INativeMarkdownHost
 }
 
 /// <summary>
-/// Aloja Markdown.Avalonia y AvaloniaEdit (bloques de código) bajo demanda para evitar cargar sus ensamblados al arrancar.
+/// Aloja Markdown.Avalonia y AvaloniaEdit (bloques de código) bajo demanda para evitar cargar sus ensamblados
+/// al arrancar, y mantiene una caché LRU de visores para cambiar entre archivos recientes sin reconstruir el árbol visual.
 /// </summary>
 internal sealed class NativeMarkdownHost : INativeMarkdownHost
 {
     const double StickyTopMargin = 12;
+    const int MaxCachedViewers = 6;
 
-    static readonly ConditionalWeakTable<MarkdownScrollViewer, NativeMarkdownHost> Owners = new();
+    sealed class ViewerSlot(NativeMarkdownHost host, MarkdownScrollViewer viewer)
+    {
+        public NativeMarkdownHost Host { get; } = host;
+        public MarkdownScrollViewer Viewer { get; } = viewer;
+        public string Markdown { get; set; } = string.Empty;
+        public string? AssetPathRoot { get; set; }
+        public double AppliedWidth { get; set; }
+        public StackPanel? DocumentPanel { get; set; }
+        public ScrollViewer? ScrollViewer { get; set; }
+        public HashSet<Button> CopyButtons { get; } = [];
+        public long LastUsedTick { get; set; }
+    }
+
+    static readonly ConditionalWeakTable<MarkdownScrollViewer, ViewerSlot> Owners = new();
     static Geometry? _copyIcon;
 
     // Markdown.Avalonia crea por código el botón de copiar de los bloques de código con el texto "Copy"
-    // (LoadedEvent es directo en Avalonia, por eso se captura con AddClassHandler y se enlaza al host dueño).
+    // (LoadedEvent es directo en Avalonia, por eso se captura con AddClassHandler y se enlaza al visor dueño).
     static NativeMarkdownHost() => Control.LoadedEvent.AddClassHandler<Button>((button, _) =>
     {
         if (!button.Classes.Contains("CopyButton")) return;
@@ -63,25 +78,26 @@ internal sealed class NativeMarkdownHost : INativeMarkdownHost
         }
 
         if (button.FindAncestorOfType<MarkdownScrollViewer>() is { } viewer &&
-            Owners.TryGetValue(viewer, out var host))
+            Owners.TryGetValue(viewer, out var slot))
         {
-            host.AttachCopyButton(button);
+            slot.Host.AttachCopyButton(slot, button);
         }
     });
 
-    readonly MarkdownScrollViewer _viewer;
+    readonly Panel _container = new() { IsVisible = false };
+    readonly List<ViewerSlot> _slots = new(MaxCachedViewers);
     readonly Func<IClipboard?> _getClipboard;
     readonly Func<double> _getWidth;
-    readonly HashSet<Button> _copyButtons = [];
-    ScrollViewer? _scrollViewer;
+    ViewerSlot? _activeSlot;
+    long _usageTick;
     bool _multiClick;
 
-    public Control Control => _viewer;
+    public Control Control => _container;
 
     public bool IsVisible
     {
-        get => _viewer.IsVisible;
-        set => _viewer.IsVisible = value;
+        get => _container.IsVisible;
+        set => _container.IsVisible = value;
     }
 
     public NativeMarkdownHost(Func<IClipboard?> getClipboard, Func<double> getWidth)
@@ -90,8 +106,13 @@ internal sealed class NativeMarkdownHost : INativeMarkdownHost
         _getWidth = getWidth;
 
         AvaloniaEditThemeLoader.EnsureLoaded();
+        // Crea un primer visor en blanco para precalentar estilos y plantilla en la inicialización
+        _activeSlot = CreateSlot();
+    }
 
-        _viewer = new MarkdownScrollViewer
+    ViewerSlot CreateSlot()
+    {
+        var viewer = new MarkdownScrollViewer
         {
             SelectionEnabled = true,
             IsVisible = false,
@@ -104,51 +125,127 @@ internal sealed class NativeMarkdownHost : INativeMarkdownHost
                 },
             },
         };
-        Owners.AddOrUpdate(_viewer, this);
 
         var svStyle = new Style(x => x.OfType<MarkdownScrollViewer>().Descendant().OfType<ScrollViewer>());
         svStyle.Setters.Add(new Setter(ScrollViewer.AllowAutoHideProperty, false));
-        _viewer.Styles.Add(svStyle);
-        _viewer.Bind(MarkdownScrollViewer.SelectionBrushProperty, _viewer.GetResourceObservable("ViewerSelectionBrush"));
+        viewer.Styles.Add(svStyle);
+        viewer.Bind(MarkdownScrollViewer.SelectionBrushProperty, viewer.GetResourceObservable("ViewerSelectionBrush"));
 
-        _viewer.AddHandler(InputElement.KeyDownEvent, CopyViewerSelection, RoutingStrategies.Tunnel);
-        _viewer.AddHandler(InputElement.PointerPressedEvent, SelectWordOrParagraph, RoutingStrategies.Tunnel);
-        _viewer.AddHandler(InputElement.PointerReleasedEvent, KeepMultiClickSelection, RoutingStrategies.Tunnel);
-        _viewer.AddHandler(ScrollViewer.ScrollChangedEvent, OnViewerScrollChanged);
-        _viewer.SizeChanged += (_, _) => UpdateAllCopyButtonPositions();
-        _viewer.PropertyChanged += (_, e) =>
+        var slot = new ViewerSlot(this, viewer);
+        Owners.AddOrUpdate(viewer, slot);
+
+        viewer.AddHandler(InputElement.KeyDownEvent, (_, e) => CopyViewerSelection(viewer, e), RoutingStrategies.Tunnel);
+        viewer.AddHandler(InputElement.PointerPressedEvent, (_, e) => SelectWordOrParagraph(viewer, e), RoutingStrategies.Tunnel);
+        viewer.AddHandler(InputElement.PointerReleasedEvent, KeepMultiClickSelection, RoutingStrategies.Tunnel);
+        viewer.AddHandler(ScrollViewer.ScrollChangedEvent, (_, e) => OnViewerScrollChanged(slot, e));
+        viewer.SizeChanged += (_, _) => UpdateSlotCopyButtonPositions(slot);
+        viewer.PropertyChanged += (_, e) =>
         {
             if (e.Property.Name == nameof(MarkdownScrollViewer.Markdown))
             {
+                slot.DocumentPanel = null;
+                slot.AppliedWidth = 0;
                 Dispatcher.UIThread.Post(() =>
                 {
-                    ApplyWidth(_getWidth());
-                    UpdateAllCopyButtonPositions();
+                    ApplyWidthToSlot(slot, _getWidth());
+                    UpdateSlotCopyButtonPositions(slot);
                 }, DispatcherPriority.Loaded);
             }
         };
+
+        _slots.Add(slot);
+        _container.Children.Add(viewer);
+        return slot;
     }
 
     public void SetContent(string markdown, string? assetPathRoot)
     {
-        if (!string.Equals(_viewer.AssetPathRoot, assetPathRoot, StringComparison.Ordinal))
+        var targetWidth = _getWidth();
+
+        if (_activeSlot is { } current && SameDocument(current, markdown, assetPathRoot))
         {
-            _viewer.AssetPathRoot = assetPathRoot;
+            current.Viewer.IsVisible = true;
+            current.LastUsedTick = ++_usageTick;
+            ApplyWidthToSlot(current, targetWidth);
+            return;
         }
-        if (!ReferenceEquals(_viewer.Markdown, markdown))
+
+        // Busca en caché un visor ya renderizado con este mismo documento y carpeta
+        var hit = _slots.FirstOrDefault(s => SameDocument(s, markdown, assetPathRoot));
+        if (hit is not null)
         {
-            _viewer.Markdown = markdown;
+            SwitchActiveSlot(hit);
+            ApplyWidthToSlot(hit, targetWidth);
+            UpdateSlotCopyButtonPositions(hit);
+            return;
         }
+
+        // Selecciona un slot vacío o el menos usado recientemente
+        var target = _slots.FirstOrDefault(s => string.IsNullOrEmpty(s.Markdown))
+            ?? (_slots.Count < MaxCachedViewers
+                ? CreateSlot()
+                : _slots.OrderBy(s => s.LastUsedTick).First());
+
+        SwitchActiveSlot(target);
+
+        // Si cambia AssetPathRoot en un visor reutilizado, limpia primero Markdown para evitar un re-render del texto anterior
+        if (!string.Equals(target.Viewer.AssetPathRoot, assetPathRoot, StringComparison.Ordinal))
+        {
+            if (!string.IsNullOrEmpty(target.Viewer.Markdown))
+            {
+                target.Viewer.Markdown = string.Empty;
+            }
+            target.Viewer.AssetPathRoot = assetPathRoot;
+        }
+
+        target.DocumentPanel = null;
+        target.AppliedWidth = 0;
+        target.ScrollViewer = null;
+        target.CopyButtons.Clear();
+        target.AssetPathRoot = assetPathRoot;
+        target.Markdown = markdown;
+        target.Viewer.Markdown = markdown;
+    }
+
+    static bool SameDocument(ViewerSlot slot, string markdown, string? assetPathRoot) =>
+        string.Equals(slot.AssetPathRoot, assetPathRoot, StringComparison.Ordinal)
+        && (ReferenceEquals(slot.Markdown, markdown) || string.Equals(slot.Markdown, markdown, StringComparison.Ordinal));
+
+    void SwitchActiveSlot(ViewerSlot next)
+    {
+        if (_activeSlot is not null && !ReferenceEquals(_activeSlot, next))
+        {
+            _activeSlot.Viewer.IsVisible = false;
+        }
+        next.Viewer.IsVisible = true;
+        next.LastUsedTick = ++_usageTick;
+        _activeSlot = next;
     }
 
     // El ancho se asigna directo al panel del documento (una sola propiedad) para que arrastrar sea fluido.
     public void ApplyWidth(double width)
     {
-        var panel = _viewer.GetVisualDescendants().OfType<StackPanel>()
-            .FirstOrDefault(p => p.Classes.Contains("Markdown_Avalonia_MarkdownViewer"));
-        if (panel is not null)
+        if (_activeSlot is not null)
         {
-            panel.MaxWidth = Math.Round(width / 2) * 2;
+            ApplyWidthToSlot(_activeSlot, width);
+        }
+    }
+
+    static void ApplyWidthToSlot(ViewerSlot slot, double width)
+    {
+        var rounded = Math.Round(width / 2) * 2;
+        var panel = slot.DocumentPanel;
+        if (panel is null || !panel.IsAttachedToVisualTree())
+        {
+            panel = slot.Viewer.GetVisualDescendants().OfType<StackPanel>()
+                .FirstOrDefault(p => p.Classes.Contains("Markdown_Avalonia_MarkdownViewer"));
+            slot.DocumentPanel = panel;
+        }
+
+        if (panel is not null && Math.Abs(slot.AppliedWidth - rounded) > 0.5)
+        {
+            panel.MaxWidth = rounded;
+            slot.AppliedWidth = rounded;
         }
     }
 
@@ -169,12 +266,12 @@ internal sealed class NativeMarkdownHost : INativeMarkdownHost
         return Math.Round(Math.Clamp(desired, 0, maxOffset));
     }
 
-    void AttachCopyButton(Button button)
+    void AttachCopyButton(ViewerSlot slot, Button button)
     {
         button.ZIndex = 10;
-        if (!_copyButtons.Add(button))
+        if (!slot.CopyButtons.Add(button))
         {
-            UpdateCopyButtonPosition(button);
+            UpdateCopyButtonPosition(slot, button);
             return;
         }
 
@@ -182,7 +279,7 @@ internal sealed class NativeMarkdownHost : INativeMarkdownHost
         {
             if (e.Property == Visual.IsVisibleProperty || e.Property == Visual.BoundsProperty)
             {
-                UpdateCopyButtonPosition(button);
+                UpdateCopyButtonPosition(slot, button);
             }
         }
 
@@ -190,38 +287,38 @@ internal sealed class NativeMarkdownHost : INativeMarkdownHost
         {
             button.PropertyChanged -= OnButtonPropertyChanged;
             button.Unloaded -= OnButtonUnloaded;
-            _copyButtons.Remove(button);
+            slot.CopyButtons.Remove(button);
         }
 
         button.PropertyChanged += OnButtonPropertyChanged;
         button.Unloaded += OnButtonUnloaded;
-        UpdateCopyButtonPosition(button);
-        Dispatcher.UIThread.Post(() => UpdateCopyButtonPosition(button), DispatcherPriority.Render);
+        UpdateCopyButtonPosition(slot, button);
+        Dispatcher.UIThread.Post(() => UpdateCopyButtonPosition(slot, button), DispatcherPriority.Render);
     }
 
-    void OnViewerScrollChanged(object? sender, ScrollChangedEventArgs e)
+    static void OnViewerScrollChanged(ViewerSlot slot, ScrollChangedEventArgs e)
     {
         if (e.Source is not ScrollViewer sv) return;
         // Ignora los ScrollViewer horizontales internos de cada bloque de código (TextEditor)
         if (sv.FindAncestorOfType<AvaloniaEdit.TextEditor>() is not null) return;
 
-        _scrollViewer = sv;
-        UpdateAllCopyButtonPositions();
+        slot.ScrollViewer = sv;
+        UpdateSlotCopyButtonPositions(slot);
     }
 
-    void UpdateAllCopyButtonPositions()
+    static void UpdateSlotCopyButtonPositions(ViewerSlot slot)
     {
-        foreach (var button in _copyButtons)
+        foreach (var button in slot.CopyButtons)
         {
-            UpdateCopyButtonPosition(button);
+            UpdateCopyButtonPosition(slot, button);
         }
     }
 
-    void UpdateCopyButtonPosition(Button button)
+    static void UpdateCopyButtonPosition(ViewerSlot slot, Button button)
     {
         if (!button.IsVisible || button.Parent is not Control container) return;
 
-        var sv = _scrollViewer;
+        var sv = slot.ScrollViewer;
         if (sv is null || !sv.IsAttachedToVisualTree())
         {
             sv = button.FindAncestorOfType<ScrollViewer>();
@@ -229,7 +326,7 @@ internal sealed class NativeMarkdownHost : INativeMarkdownHost
             {
                 sv = sv.FindAncestorOfType<ScrollViewer>();
             }
-            _scrollViewer = sv;
+            slot.ScrollViewer = sv;
         }
 
         if (sv is null) return;
@@ -255,14 +352,14 @@ internal sealed class NativeMarkdownHost : INativeMarkdownHost
         }
     }
 
-    void SelectWordOrParagraph(object? sender, PointerPressedEventArgs e)
+    void SelectWordOrParagraph(MarkdownScrollViewer viewer, PointerPressedEventArgs e)
     {
         _multiClick = false;
-        if (e.ClickCount < 2 || !e.GetCurrentPoint(_viewer).Properties.IsLeftButtonPressed) return;
+        if (e.ClickCount < 2 || !e.GetCurrentPoint(viewer).Properties.IsLeftButtonPressed) return;
 
         try
         {
-            var blocks = _viewer.GetVisualDescendants().OfType<CTextBlock>().ToList();
+            var blocks = viewer.GetVisualDescendants().OfType<CTextBlock>().ToList();
             var block = blocks.FirstOrDefault(b => !b.Classes.Contains("ListMarker") && new Rect(b.Bounds.Size).Contains(e.GetPosition(b)));
             if (block is null) return;
 
@@ -334,14 +431,14 @@ internal sealed class NativeMarkdownHost : INativeMarkdownHost
 
     static bool IsWordChar(char c) => char.IsLetterOrDigit(c) || c == '_';
 
-    async void CopyViewerSelection(object? sender, KeyEventArgs e)
+    async void CopyViewerSelection(MarkdownScrollViewer viewer, KeyEventArgs e)
     {
         if (e.Key != Key.C || !e.KeyModifiers.HasFlag(KeyModifiers.Control)) return;
         var clipboard = _getClipboard();
         if (clipboard is null) return;
 
         var parts = new List<string>();
-        foreach (var element in _viewer.GetVisualDescendants())
+        foreach (var element in viewer.GetVisualDescendants())
         {
             if (element is CTextBlock { Selection: { } sel } block && sel.To > sel.From && !block.Classes.Contains("ListMarker"))
                 parts.Add(block.Text[sel.From..Math.Min(sel.To, block.Text.Length)]);

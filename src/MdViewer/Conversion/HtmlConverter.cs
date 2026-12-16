@@ -319,14 +319,31 @@ public static partial class HtmlConverter
         return string.Join('\n', lines);
     }
 
+    static IEnumerable<HtmlNode> EnumerateTableRows(HtmlNode container)
+    {
+        foreach (var child in container.ChildNodes)
+        {
+            if (child.NodeType != HtmlNodeType.Element) continue;
+            if (child.Name.Equals("tr", StringComparison.OrdinalIgnoreCase))
+            {
+                yield return child;
+            }
+            else if (!child.Name.Equals("table", StringComparison.OrdinalIgnoreCase))
+            {
+                foreach (var nestedRow in EnumerateTableRows(child))
+                {
+                    yield return nestedRow;
+                }
+            }
+        }
+    }
+
     static string ExtractTable(HtmlNode tableNode, ConversionOptions options)
     {
         var rows = new List<IReadOnlyList<string>>();
 
-        foreach (var tr in tableNode.SelectNodes(".//tr") ?? Enumerable.Empty<HtmlNode>())
+        foreach (var tr in EnumerateTableRows(tableNode))
         {
-            // Evita mezclar filas de tablas anidadas
-            if (tr.Ancestors("table").FirstOrDefault() != tableNode) continue;
 
             var cells = new List<string>();
             foreach (var cell in tr.ChildNodes.Where(c =>

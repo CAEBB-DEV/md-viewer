@@ -41,17 +41,22 @@ public partial class ConvertFileItem : ObservableObject
     public string StatusText => Status switch
     {
         ConvertFileStatus.Pending => "Pendiente",
-        ConvertFileStatus.Converting => "Convirtiendo…",
+        ConvertFileStatus.Converting => "Importando…",
         ConvertFileStatus.Error => string.IsNullOrWhiteSpace(ErrorMessage) ? "Error" : $"Error: {ErrorMessage}",
         _ => string.Empty,
     };
 
     public ConvertFileItem(string sourcePath)
+        : this(Path.GetFullPath(sourcePath), null)
     {
-        SourcePath = Path.GetFullPath(sourcePath);
-        FileName = Path.GetFileName(SourcePath);
-        FormatBadge = Path.GetExtension(SourcePath).TrimStart('.').ToUpperInvariant();
-        var bytes = File.Exists(SourcePath) ? new FileInfo(SourcePath).Length : 0;
+    }
+
+    internal ConvertFileItem(string fullPath, long? knownBytes)
+    {
+        SourcePath = fullPath;
+        FileName = Path.GetFileName(fullPath);
+        FormatBadge = Path.GetExtension(fullPath).TrimStart('.').ToUpperInvariant();
+        var bytes = knownBytes ?? (File.Exists(fullPath) ? new FileInfo(fullPath).Length : 0);
         SourceSizeText = FormatBytes(bytes);
     }
 
@@ -65,10 +70,12 @@ public partial class ConvertFileItem : ObservableObject
 
 public partial class ConvertViewModel : ObservableObject
 {
-    static readonly StringComparison PathComparison =
-        OperatingSystem.IsLinux() ? StringComparison.Ordinal : StringComparison.OrdinalIgnoreCase;
+    static readonly StringComparer PathComparer =
+        OperatingSystem.IsLinux() ? StringComparer.Ordinal : StringComparer.OrdinalIgnoreCase;
 
     CancellationTokenSource? _cts;
+    readonly HashSet<string> _queuedPaths = new(PathComparer);
+    bool _bulkUpdating;
 
     public ObservableCollection<ConvertFileItem> Items { get; } = [];
 
@@ -106,16 +113,43 @@ public partial class ConvertViewModel : ObservableObject
     {
         Items.CollectionChanged += (_, _) =>
         {
-            OnPropertyChanged(nameof(HasItems));
-            OnPropertyChanged(nameof(CanConvert));
-            UpdateSummary();
+            if (_bulkUpdating) return;
+            NotifyQueueChanged();
         };
+    }
+
+    void NotifyQueueChanged()
+    {
+        OnPropertyChanged(nameof(HasItems));
+        OnPropertyChanged(nameof(CanConvert));
+        UpdateSummary();
     }
 
     /// <summary>Agrega archivos o carpetas (buscando recursivamente formatos soportados), evitando duplicados.</summary>
     public int AddPaths(IEnumerable<string> paths)
     {
-        var added = 0;
+        var entries = CollectSupportedEntries(paths, _queuedPaths);
+        return AppendCollectedEntries(entries);
+    }
+
+    /// <summary>Enumera archivos y carpetas en segundo plano sin bloquear el hilo de interfaz.</summary>
+    public async Task<int> AddPathsAsync(IEnumerable<string> paths)
+    {
+        var rawPaths = paths as IReadOnlyList<string> ?? paths.ToList();
+        if (rawPaths.Count == 0) return 0;
+
+        var existingSnapshot = new HashSet<string>(_queuedPaths, PathComparer);
+        var entries = await Task.Run(() => CollectSupportedEntries(rawPaths, existingSnapshot));
+        return AppendCollectedEntries(entries);
+    }
+
+    static List<(string FullPath, long Length)> CollectSupportedEntries(
+        IEnumerable<string> paths,
+        HashSet<string> knownPaths)
+    {
+        var entries = new List<(string FullPath, long Length)>();
+        var seen = new HashSet<string>(knownPaths, PathComparer);
+
         foreach (var rawPath in paths)
         {
             if (string.IsNullOrWhiteSpace(rawPath)) continue;
@@ -125,29 +159,57 @@ public partial class ConvertViewModel : ObservableObject
             {
                 foreach (var file in DocumentConverterService.EnumerateSupportedFiles(full))
                 {
-                    if (TryAddFile(file)) added++;
+                    if (!seen.Add(file)) continue;
+                    entries.Add((file, TryGetLength(file)));
                 }
             }
-            else if (File.Exists(full) && DocumentConverterService.IsSupported(full))
+            else if (DocumentConverterService.IsSupported(full))
             {
-                if (TryAddFile(full)) added++;
+                var info = new FileInfo(full);
+                if (info.Exists && seen.Add(full))
+                {
+                    entries.Add((full, info.Length));
+                }
             }
         }
-        UpdateSummary();
-        return added;
+        return entries;
     }
 
-    bool TryAddFile(string fullPath)
+    static long TryGetLength(string path)
     {
-        if (Items.Any(i => string.Equals(i.SourcePath, fullPath, PathComparison))) return false;
-        Items.Add(new ConvertFileItem(fullPath));
-        return true;
+        try { return new FileInfo(path).Length; }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return 0; }
+    }
+
+    int AppendCollectedEntries(List<(string FullPath, long Length)> entries)
+    {
+        if (entries.Count == 0) return 0;
+
+        var added = 0;
+        _bulkUpdating = true;
+        try
+        {
+            foreach (var (fullPath, length) in entries)
+            {
+                if (!_queuedPaths.Add(fullPath)) continue;
+                Items.Add(new ConvertFileItem(fullPath, length));
+                added++;
+            }
+        }
+        finally
+        {
+            _bulkUpdating = false;
+        }
+
+        if (added > 0) NotifyQueueChanged();
+        return added;
     }
 
     [RelayCommand]
     void RemoveItem(ConvertFileItem? item)
     {
         if (item is null || IsConverting) return;
+        _queuedPaths.Remove(item.SourcePath);
         Items.Remove(item);
     }
 
@@ -155,10 +217,19 @@ public partial class ConvertViewModel : ObservableObject
     void ClearAll()
     {
         if (IsConverting) return;
-        Items.Clear();
+        _bulkUpdating = true;
+        try
+        {
+            _queuedPaths.Clear();
+            Items.Clear();
+        }
+        finally
+        {
+            _bulkUpdating = false;
+        }
         ProgressValue = 0;
         ProgressMax = 1;
-        UpdateSummary();
+        NotifyQueueChanged();
     }
 
     [RelayCommand]
@@ -194,7 +265,7 @@ public partial class ConvertViewModel : ObservableObject
 
                 item.Status = ConvertFileStatus.Converting;
                 item.ErrorMessage = null;
-                SummaryText = $"Convirtiendo {item.FileName} ({ProgressValue + 1}/{Items.Count})…";
+                SummaryText = $"Importando {item.FileName} ({ProgressValue + 1}/{Items.Count})…";
 
                 try
                 {
@@ -226,18 +297,38 @@ public partial class ConvertViewModel : ObservableObject
                 }
             }
 
-            foreach (var item in succeeded)
+            _bulkUpdating = true;
+            try
             {
-                Items.Remove(item);
+                foreach (var item in succeeded)
+                {
+                    _queuedPaths.Remove(item.SourcePath);
+                    Items.Remove(item);
+                }
             }
+            finally
+            {
+                _bulkUpdating = false;
+            }
+            if (succeeded.Count > 0) NotifyQueueChanged();
         }
         catch (OperationCanceledException)
         {
-            foreach (var item in succeeded)
+            _bulkUpdating = true;
+            try
             {
-                Items.Remove(item);
+                foreach (var item in succeeded)
+                {
+                    _queuedPaths.Remove(item.SourcePath);
+                    Items.Remove(item);
+                }
             }
-            SummaryText = "Conversión cancelada.";
+            finally
+            {
+                _bulkUpdating = false;
+            }
+            if (succeeded.Count > 0) NotifyQueueChanged();
+            SummaryText = "Importación cancelada.";
         }
         finally
         {
@@ -251,6 +342,13 @@ public partial class ConvertViewModel : ObservableObject
 
     public void CancelConversion() => _cts?.Cancel();
 
+    public void ResetProgress()
+    {
+        if (IsConverting) return;
+        ProgressValue = 0;
+        ProgressMax = 1;
+    }
+
     void UpdateSummary()
     {
         if (IsConverting) return;
@@ -263,7 +361,7 @@ public partial class ConvertViewModel : ObservableObject
         var errors = Items.Count(i => i.Status == ConvertFileStatus.Error);
         if (errors == 0)
         {
-            SummaryText = $"{Items.Count} {(Items.Count == 1 ? "archivo listo" : "archivos listos")} para convertir.";
+            SummaryText = $"{Items.Count} {(Items.Count == 1 ? "archivo listo" : "archivos listos")} para importar.";
             return;
         }
 

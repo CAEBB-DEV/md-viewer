@@ -21,6 +21,11 @@ public partial class FsNode : ObservableObject
     bool _loaded;
 
     public string Name { get; private set; }
+    /// <summary>Nombre visible en el explorador (sin la extensión .md en archivos).</summary>
+    public string DisplayName =>
+        !IsFolder && Name.Length > 3 && Name.EndsWith(".md", StringComparison.OrdinalIgnoreCase)
+            ? Name[..^3]
+            : Name;
     /// <summary>Ruta en disco; vacía en un documento nuevo que aún no se guardó ("Sin título").</summary>
     public string FullPath { get; private set; }
     public bool IsFolder { get; }
@@ -105,6 +110,11 @@ public partial class FsNode : ObservableObject
     /// <summary>Instancia de TextDocument (de AvaloniaEdit) creada bajo demanda al editar, conservando su historial.</summary>
     public object? EditorDocument { get; set; }
 
+    internal DateTime? LastWriteUtc { get; set; }
+    internal long FileLength { get; set; } = -1;
+    internal string? HtmlCheckedContent { get; set; }
+    internal bool CachedUsesHtml { get; set; }
+
     /// <summary>Tiene cambios sin guardar: el panel "Archivos" lo marca con ●.</summary>
     [ObservableProperty]
     public partial bool IsDirty { get; set; }
@@ -126,6 +136,7 @@ public partial class FsNode : ObservableObject
         Name = Path.GetFileName(path);
         OnPropertyChanged(nameof(FullPath));
         OnPropertyChanged(nameof(Name));
+        OnPropertyChanged(nameof(DisplayName));
         OnPropertyChanged(nameof(IsUntitled));
     }
 

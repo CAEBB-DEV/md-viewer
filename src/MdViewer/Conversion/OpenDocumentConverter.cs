@@ -294,14 +294,32 @@ public static class OpenDocumentConverter
         }
     }
 
+    static IEnumerable<XElement> EnumerateTableRows(XElement container)
+    {
+        foreach (var child in container.Elements())
+        {
+            if (child.Name == Table + "table-row")
+            {
+                yield return child;
+            }
+            else if (child.Name == Table + "table-header-rows"
+                     || child.Name == Table + "table-rows"
+                     || child.Name == Table + "table-row-group")
+            {
+                foreach (var nestedRow in EnumerateTableRows(child))
+                {
+                    yield return nestedRow;
+                }
+            }
+        }
+    }
+
     static string ConvertTable(XElement tableElement, bool compact, bool isSpreadsheet)
     {
         var rows = new List<IReadOnlyList<string>>();
 
-        foreach (var rowEl in tableElement.Descendants(Table + "table-row"))
+        foreach (var rowEl in EnumerateTableRows(tableElement))
         {
-            // Asegura solo filas directas de esta tabla (o dentro de table-header-rows/table-rows)
-            if (rowEl.Ancestors(Table + "table").FirstOrDefault() != tableElement) continue;
 
             var cells = new List<string>();
             var pendingEmptyCols = 0;

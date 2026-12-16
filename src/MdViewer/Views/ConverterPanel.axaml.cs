@@ -28,7 +28,7 @@ public partial class ConverterPanel : UserControl
 
         var files = await storage.OpenFilePickerAsync(new FilePickerOpenOptions
         {
-            Title = "Seleccionar documentos para convertir a Markdown",
+            Title = "Seleccionar documentos para importar a Markdown",
             AllowMultiple = true,
             FileTypeFilter =
             [
@@ -51,7 +51,7 @@ public partial class ConverterPanel : UserControl
             ],
         });
 
-        vm.Converter.AddPaths(files.Select(f => f.TryGetLocalPath()).OfType<string>());
+        await vm.Converter.AddPathsAsync(files.Select(f => f.TryGetLocalPath()).OfType<string>());
     }
 
     async void PickConvertFolderClick(object? sender, RoutedEventArgs e)
@@ -64,6 +64,6 @@ public partial class ConverterPanel : UserControl
             AllowMultiple = true,
         });
 
-        vm.Converter.AddPaths(folders.Select(f => f.TryGetLocalPath()).OfType<string>());
+        await vm.Converter.AddPathsAsync(folders.Select(f => f.TryGetLocalPath()).OfType<string>());
     }
 }

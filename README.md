@@ -50,15 +50,24 @@
   también el código en línea y los enlaces.
 - Botón de **copiar** en cada bloque de código.
 
-### Conversor para IA (Documentos y datos → Markdown)
-- Convierte archivos **PDF, DOC, DOCX, RTF, ODT, PPT, PPTX, PPS, PPSX, ODP, XLS, XLSX, XLSM, CSV, ODS, HTML, HTM, JSON y XML**
+### Importar documentos a Markdown (optimizado para IA)
+- Importa archivos **PDF, DOC, DOCX, RTF, ODT, PPT, PPTX, PPS, PPSX, ODP, XLS, XLSX, XLSM, CSV, ODS, HTML, HTM, JSON y XML**
   a Markdown compacto y optimizado para que una IA los lea gastando menos tokens (`Ctrl+I`, botón en la barra superior
   o arrastrando archivos/carpetas a la ventana).
-- **Integrado en el panel principal**: al pulsar **Convertir**, el Markdown generado aparece de inmediato en el visor
-  principal listo para leer, copiar, editar o guardar con `Ctrl+S` si deseas conservarlo en disco (sin ventanas extra ni
-  pasos obligatorios de destino).
+- **Panel lateral derecho**: desde el botón de importar o `Ctrl+I` (o al arrastrar archivos/carpetas a la ventana)
+  se abre a la derecha sin tapar el visor; al pulsar **Importar**, el Markdown generado aparece de inmediato en el
+  visor principal listo para leer, copiar, editar o guardar con `Ctrl+S` si deseas conservarlo en disco.
 - **Optimización automática**: tablas GFM sin relleno ni filas/columnas vacías, eliminación de encabezados/pies de
   página repetidos y unión de líneas partidas en PDFs, omisión de imágenes redundantes y limpieza de espacios invisibles.
+
+### Exportar Markdown a otros formatos
+- Desde el panel lateral derecho (**Exportar** en la barra superior o `Ctrl+E`) puedes exportar el documento abierto a
+  **PDF, DOCX, ODT, RTF, HTML, PPTX, PPSX, ODP, XLSX, ODS, CSV, JSON y XML**, todo 100 % local.
+- Permite elegir la **carpeta de destino**, escribir el **nombre del archivo** (con extensión fija no editable según el
+  formato elegido), marcar **Abrir al finalizar** (activo por defecto) y seguir el avance en la **barra de progreso**;
+  al finalizar, el panel se cierra automáticamente.
+- Opciones según el formato: tema claro u oscuro (PDF/HTML), división de diapositivas por títulos o separadores `---`
+  (PPTX/PPSX/ODP) y separador coma o punto y coma (CSV con BOM UTF-8).
 
 ### Editor
 - Resaltado de sintaxis Markdown y números de línea, a todo el ancho de la ventana.
@@ -91,7 +100,8 @@
 | Acción | Atajo |
 |---|---|
 | Abrir archivos | `Ctrl+O` |
-| Convertir PDF / Office a Markdown | `Ctrl+I` |
+| Importar documentos a Markdown | `Ctrl+I` |
+| Exportar documento a otro formato | `Ctrl+E` |
 | Crear un archivo nuevo | `Ctrl+N` |
 | Guardar | `Ctrl+S` |
 | Copiar la selección del visor | `Ctrl+C` |
@@ -228,7 +238,7 @@ md-viewer/
 - [Markdig](https://github.com/xoofx/markdig) + [Avalonia WebView](https://docs.avaloniaui.net/) — visor web para
   documentos con HTML (usa el navegador del sistema: WebView2, WebKit o WebKitGTK)
 - [AvaloniaEdit](https://github.com/AvaloniaUI/AvaloniaEdit) + [TextMateSharp](https://github.com/danipen/TextMateSharp) — editor con resaltado de sintaxis
-- [PdfPig](https://github.com/UglyToad/PdfPig), [Open XML SDK](https://github.com/dotnet/Open-XML-SDK), [DocSharp.Binary](https://github.com/manfromarce/DocSharp), [ExcelDataReader](https://github.com/ExcelDataReader/ExcelDataReader) y [HtmlAgilityPack](https://github.com/zzzprojects/html-agility-pack) — conversión 100 % local de PDF, Office, OpenDocument, RTF, CSV, HTML, JSON y XML a Markdown
+- [PdfPig](https://github.com/UglyToad/PdfPig), [Open XML SDK](https://github.com/dotnet/Open-XML-SDK), [DocSharp.Binary](https://github.com/manfromarce/DocSharp), [ExcelDataReader](https://github.com/ExcelDataReader/ExcelDataReader), [HtmlAgilityPack](https://github.com/zzzprojects/html-agility-pack) y [SkiaSharp](https://github.com/mono/SkiaSharp) — conversión bidireccional 100 % local entre Markdown y PDF, Office, OpenDocument, RTF, CSV, HTML, JSON y XML
 - [CommunityToolkit.Mvvm](https://github.com/CommunityToolkit/dotnet) — patrón MVVM
 - [Inno Setup](https://jrsoftware.org/isinfo.php) — instalador de Windows
 

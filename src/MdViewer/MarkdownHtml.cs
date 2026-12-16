@@ -1,6 +1,6 @@
 using System;
 using System.IO;
-using System.Text.RegularExpressions;
+using System.Threading;
 using Avalonia.Platform;
 using Markdig;
 using Markdig.Extensions.AutoIdentifiers;
@@ -11,7 +11,7 @@ namespace MdViewer;
 /// Visor web para documentos con HTML: los convierte con Markdig (dialecto de GitHub) a una página con estilo
 /// GitHub. Los documentos sin HTML siguen en el visor nativo, que es más rápido.
 /// </summary>
-static partial class MarkdownHtml
+static class MarkdownHtml
 {
     // Se encapsula Markdig en una clase anidada para que consultar ContainsHtml en documentos sin HTML no cargue Markdig.dll.
     static class Renderer
@@ -59,17 +59,207 @@ static partial class MarkdownHtml
         }
         """;
 
-    // Etiqueta HTML (<p align="center">, </div>, <br/>) o comentario <!-- -->. Los autoenlaces <https://…> no cuentan.
-    [GeneratedRegex(@"<!--|</?[A-Za-z][A-Za-z0-9-]*(?:\s[^<>]*)?/?>")]
-    private static partial Regex HtmlTag();
+    static int _pageSlot;
 
-    // Bloques de código (``` / ~~~) y código en línea: su contenido no es HTML real
-    [GeneratedRegex(@"(?ms)^[ \t]*(`{3,}|~{3,}).*?^[ \t]*\1|`[^`\n]*`")]
-    private static partial Regex Code();
+    /// <summary>
+    /// True si el documento tiene etiquetas o comentarios HTML fuera de bloques de código e inline code.
+    /// Escáner lineal sin asignaciones ni riesgo de backtracking en cercas de código sin cerrar.
+    /// </summary>
+    public static bool ContainsHtml(string markdown)
+    {
+        if (string.IsNullOrEmpty(markdown) || !markdown.Contains('<')) return false;
+        return ContainsHtmlOutsideCode(markdown.AsSpan());
+    }
 
-    /// <summary>True si el documento tiene HTML fuera del código: se muestra con el visor web.</summary>
-    public static bool ContainsHtml(string markdown) =>
-        markdown.Contains('<') && HtmlTag().IsMatch(Code().Replace(markdown, ""));
+    static bool ContainsHtmlOutsideCode(ReadOnlySpan<char> text)
+    {
+        var i = 0;
+        char fenceChar = '\0';
+        var fenceLen = 0;
+
+        while (i < text.Length)
+        {
+            if (fenceLen > 0)
+            {
+                if (IsClosingFenceLine(text, ref i, fenceChar, fenceLen))
+                {
+                    fenceLen = 0;
+                }
+                continue;
+            }
+
+            // Al comienzo de línea, detectar apertura de bloque de código cercado (``` o ~~~)
+            if ((i == 0 || text[i - 1] == '\n') && TryMatchFenceOpen(text, i, out var fc, out var fl, out var nextLine))
+            {
+                fenceChar = fc;
+                fenceLen = fl;
+                i = nextLine;
+                continue;
+            }
+
+            var ch = text[i];
+            if (ch == '`')
+            {
+                i = SkipInlineCodeSpan(text, i);
+                continue;
+            }
+
+            if (ch == '<' && IsHtmlTagAt(text[i..]))
+            {
+                return true;
+            }
+
+            i++;
+        }
+
+        return false;
+    }
+
+    static bool TryMatchFenceOpen(ReadOnlySpan<char> text, int lineStart, out char fenceChar, out int fenceLen, out int nextLine)
+    {
+        fenceChar = '\0';
+        fenceLen = 0;
+        nextLine = lineStart;
+
+        var i = lineStart;
+        var spaces = 0;
+        while (i < text.Length && text[i] == ' ' && spaces < 4)
+        {
+            spaces++;
+            i++;
+        }
+        if (spaces >= 4 || i >= text.Length) return false;
+
+        var ch = text[i];
+        if (ch is not ('`' or '~')) return false;
+
+        var count = 0;
+        while (i < text.Length && text[i] == ch)
+        {
+            count++;
+            i++;
+        }
+        if (count < 3) return false;
+
+        // En CommonMark una info-string de bloque ``` no puede contener otro backtick (si lo tiene, es código inline en línea)
+        var lineEnd = text[i..].IndexOf('\n');
+        var restOfLine = lineEnd < 0 ? text[i..] : text.Slice(i, lineEnd);
+        if (ch == '`' && restOfLine.Contains('`')) return false;
+
+        fenceChar = ch;
+        fenceLen = count;
+        nextLine = lineEnd < 0 ? text.Length : i + lineEnd + 1;
+        return true;
+    }
+
+    static bool IsClosingFenceLine(ReadOnlySpan<char> text, ref int i, char fenceChar, int minLen)
+    {
+        var start = i;
+        var spaces = 0;
+        while (i < text.Length && text[i] == ' ' && spaces < 4)
+        {
+            spaces++;
+            i++;
+        }
+
+        if (spaces < 4 && i < text.Length && text[i] == fenceChar)
+        {
+            var count = 0;
+            while (i < text.Length && text[i] == fenceChar)
+            {
+                count++;
+                i++;
+            }
+            if (count >= minLen)
+            {
+                while (i < text.Length && text[i] is ' ' or '\t' or '\r') i++;
+                if (i == text.Length || text[i] == '\n')
+                {
+                    if (i < text.Length) i++;
+                    return true;
+                }
+            }
+        }
+
+        var nl = text[start..].IndexOf('\n');
+        i = nl < 0 ? text.Length : start + nl + 1;
+        return false;
+    }
+
+    static int SkipInlineCodeSpan(ReadOnlySpan<char> text, int start)
+    {
+        var openTicks = 0;
+        var i = start;
+        while (i < text.Length && text[i] == '`')
+        {
+            openTicks++;
+            i++;
+        }
+
+        while (i < text.Length)
+        {
+            if (text[i] == '`')
+            {
+                var closeTicks = 0;
+                while (i < text.Length && text[i] == '`')
+                {
+                    closeTicks++;
+                    i++;
+                }
+                if (closeTicks == openTicks) return i;
+            }
+            else
+            {
+                i++;
+            }
+        }
+
+        // Sin cierre equivalente: los backticks son texto literal
+        return start + openTicks;
+    }
+
+    static bool IsHtmlTagAt(ReadOnlySpan<char> slice)
+    {
+        if (slice.StartsWith("<!--", StringComparison.Ordinal)) return true;
+        if (slice.Length < 3) return false;
+
+        var i = 1;
+        if (slice[i] == '/')
+        {
+            i++;
+            if (i >= slice.Length) return false;
+        }
+
+        var first = slice[i];
+        if (!((first >= 'A' && first <= 'Z') || (first >= 'a' && first <= 'z'))) return false;
+        i++;
+
+        while (i < slice.Length)
+        {
+            var c = slice[i];
+            if ((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '-')
+            {
+                i++;
+                continue;
+            }
+            break;
+        }
+
+        if (i >= slice.Length) return false;
+        if (slice[i] == '>') return true;
+        if (slice[i] == '/' && i + 1 < slice.Length && slice[i + 1] == '>') return true;
+        if (!char.IsWhiteSpace(slice[i])) return false;
+
+        i++;
+        while (i < slice.Length)
+        {
+            var c = slice[i];
+            if (c == '<') return false;
+            if (c == '>') return true;
+            i++;
+        }
+        return false;
+    }
 
     /// <summary>
     /// Escribe la página en un archivo temporal y devuelve su dirección. Se abre como archivo (no como texto) para
@@ -77,7 +267,8 @@ static partial class MarkdownHtml
     /// </summary>
     public static Uri WritePage(string markdown, string? documentFolder, bool dark, double maxWidth)
     {
-        var page = Path.Combine(Path.GetTempPath(), "MdViewer", "vista.html");
+        var slot = (Interlocked.Increment(ref _pageSlot) & 1);
+        var page = Path.Combine(Path.GetTempPath(), "MdViewer", $"vista-{slot}.html");
         Directory.CreateDirectory(Path.GetDirectoryName(page)!);
         var baseHref = documentFolder is null
             ? ""

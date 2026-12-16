@@ -1,0 +1,169 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:MdViewer.ViewModels"
+             x:Class="MdViewer.Views.ExportPanel"
+             x:DataType="vm:MainViewModel"
+             Width="310">
+
+    <UserControl.Styles>
+        <Style Selector="Border.panel">
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="BorderBrush" Value="{DynamicResource LineBrush}" />
+            <Setter Property="CornerRadius" Value="6" />
+            <Setter Property="ClipToBounds" Value="True" />
+        </Style>
+        <Style Selector="TextBlock.sectionTitle">
+            <Setter Property="FontSize" Value="11" />
+            <Setter Property="FontWeight" Value="SemiBold" />
+            <Setter Property="Opacity" Value="0.65" />
+            <Setter Property="Margin" Value="0,6,0,4" />
+        </Style>
+        <Style Selector="ToggleButton.fmt">
+            <Setter Property="FontSize" Value="11" />
+            <Setter Property="FontWeight" Value="SemiBold" />
+            <Setter Property="Padding" Value="9,5" />
+            <Setter Property="Margin" Value="0,0,6,6" />
+            <Setter Property="MinWidth" Value="54" />
+            <Setter Property="HorizontalContentAlignment" Value="Center" />
+        </Style>
+        <Style Selector="TextBlock.error">
+            <Setter Property="Foreground" Value="#E5484D" />
+        </Style>
+        <Style Selector="Border.extBadge">
+            <Setter Property="Background" Value="{DynamicResource KeyCapBrush}" />
+            <Setter Property="BorderBrush" Value="{DynamicResource LineBrush}" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="CornerRadius" Value="4" />
+            <Setter Property="Padding" Value="8,0" />
+            <Setter Property="VerticalAlignment" Value="Stretch" />
+        </Style>
+    </UserControl.Styles>
+
+    <Border Classes="panel" Margin="6,0,0,0">
+        <DockPanel Margin="14,12">
+            <!-- Encabezado -->
+            <Grid DockPanel.Dock="Top" ColumnDefinitions="*,Auto" Margin="0,0,0,10">
+                <StackPanel Spacing="1">
+                    <TextBlock Text="Exportar documento" FontSize="15" FontWeight="SemiBold" />
+                    <TextBlock Text="{Binding FileName}" FontSize="11" Opacity="0.65"
+                               TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding FileName}" />
+                </StackPanel>
+                <Button Grid.Column="1" Content="✕" Padding="6,2" FontSize="12" Background="Transparent"
+                        VerticalAlignment="Top" Click="CloseExportClick"
+                        IsEnabled="{Binding !Exporter.IsExporting}"
+                        ToolTip.Tip="Cerrar panel (Esc)" />
+            </Grid>
+
+            <!-- Pie: destino, nombre, apertura, estado, progreso y botón principal -->
+            <StackPanel DockPanel.Dock="Bottom" Spacing="6" Margin="0,10,0,0">
+                <TextBlock Classes="sectionTitle" Text="Carpeta de destino" Margin="0" />
+                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="6">
+                    <TextBox Text="{Binding Exporter.OutputDirectory}"
+                             PlaceholderText="Ruta de destino…"
+                             FontSize="12"
+                             IsEnabled="{Binding !Exporter.IsExporting}" />
+                    <Button Grid.Column="1" Content="…" Padding="10,4"
+                            Click="PickOutputFolderClick"
+                            IsEnabled="{Binding !Exporter.IsExporting}"
+                            ToolTip.Tip="Seleccionar carpeta de destino"
+                            AutomationProperties.Name="Seleccionar carpeta de destino" />
+                </Grid>
+
+                <TextBlock Classes="sectionTitle" Text="Nombre del archivo" Margin="0,2,0,0" />
+                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="6">
+                    <TextBox Text="{Binding Exporter.OutputFileName}"
+                             PlaceholderText="Nombre sin extensión"
+                             FontSize="12"
+                             IsEnabled="{Binding !Exporter.IsExporting}" />
+                    <Border Grid.Column="1" Classes="extBadge"
+                            ToolTip.Tip="Extensión según el formato seleccionado (no modificable)">
+                        <TextBlock Text="{Binding Exporter.ExtensionSuffix}"
+                                   FontSize="12" FontWeight="SemiBold" Opacity="0.8"
+                                   VerticalAlignment="Center" />
+                    </Border>
+                </Grid>
+
+                <CheckBox Content="Abrir al finalizar"
+                          IsChecked="{Binding Exporter.OpenAfterExport}"
+                          IsEnabled="{Binding !Exporter.IsExporting}"
+                          FontSize="12" Margin="0,2,0,0" />
+
+                <TextBlock Text="{Binding Exporter.StatusMessage}" FontSize="11"
+                           Classes.error="{Binding Exporter.IsError}"
+                           TextWrapping="Wrap" Opacity="0.85"
+                           IsVisible="{Binding Exporter.StatusMessage, Converter={x:Static ObjectConverters.IsNotNull}}" />
+
+                <ProgressBar Minimum="0" Maximum="100"
+                             Value="{Binding Exporter.ProgressValue}"
+                             Height="6" Margin="0,2,0,0" />
+
+                <Button Classes="accent" Content="Exportar" HorizontalAlignment="Stretch"
+                        HorizontalContentAlignment="Center" Padding="12,7"
+                        Click="ExportClick" IsEnabled="{Binding Exporter.CanExport}" />
+            </StackPanel>
+
+            <!-- Cuerpo desplazable: formatos y opciones -->
+            <ScrollViewer>
+                <StackPanel Spacing="4">
+                    <TextBlock Classes="sectionTitle" Text="Documentos" Margin="0,0,0,4" />
+                    <WrapPanel>
+                        <ToggleButton Classes="fmt" Content="PDF" IsChecked="{Binding Exporter.IsPdf}" IsEnabled="{Binding !Exporter.IsExporting}" />
+                        <ToggleButton Classes="fmt" Content="DOCX" IsChecked="{Binding Exporter.IsDocx}" IsEnabled="{Binding !Exporter.IsExporting}" />
+                        <ToggleButton Classes="fmt" Content="ODT" IsChecked="{Binding Exporter.IsOdt}" IsEnabled="{Binding !Exporter.IsExporting}" />
+                        <ToggleButton Classes="fmt" Content="RTF" IsChecked="{Binding Exporter.IsRtf}" IsEnabled="{Binding !Exporter.IsExporting}" />
+                        <ToggleButton Classes="fmt" Content="HTML" IsChecked="{Binding Exporter.IsHtml}" IsEnabled="{Binding !Exporter.IsExporting}" />
+                    </WrapPanel>
+
+                    <TextBlock Classes="sectionTitle" Text="Presentaciones" />
+                    <WrapPanel>
+                        <ToggleButton Classes="fmt" Content="PPTX" IsChecked="{Binding Exporter.IsPptx}" IsEnabled="{Binding !Exporter.IsExporting}" />
+                        <ToggleButton Classes="fmt" Content="PPSX" IsChecked="{Binding Exporter.IsPpsx}" IsEnabled="{Binding !Exporter.IsExporting}" />
+                        <ToggleButton Classes="fmt" Content="ODP" IsChecked="{Binding Exporter.IsOdp}" IsEnabled="{Binding !Exporter.IsExporting}" />
+                    </WrapPanel>
+
+                    <TextBlock Classes="sectionTitle" Text="Tablas y hojas" />
+                    <WrapPanel>
+                        <ToggleButton Classes="fmt" Content="XLSX" IsChecked="{Binding Exporter.IsXlsx}" IsEnabled="{Binding !Exporter.IsExporting}" />
+                        <ToggleButton Classes="fmt" Content="ODS" IsChecked="{Binding Exporter.IsOds}" IsEnabled="{Binding !Exporter.IsExporting}" />
+                        <ToggleButton Classes="fmt" Content="CSV" IsChecked="{Binding Exporter.IsCsv}" IsEnabled="{Binding !Exporter.IsExporting}" />
+                    </WrapPanel>
+
+                    <TextBlock Classes="sectionTitle" Text="Datos estructurados" />
+                    <WrapPanel>
+                        <ToggleButton Classes="fmt" Content="JSON" IsChecked="{Binding Exporter.IsJson}" IsEnabled="{Binding !Exporter.IsExporting}" />
+                        <ToggleButton Classes="fmt" Content="XML" IsChecked="{Binding Exporter.IsXml}" IsEnabled="{Binding !Exporter.IsExporting}" />
+                    </WrapPanel>
+
+                    <Border Classes="panel" Padding="10,8" Margin="0,6,0,0">
+                        <TextBlock Text="{Binding Exporter.FormatDescription}" FontSize="11.5" Opacity="0.8" TextWrapping="Wrap" />
+                    </Border>
+
+                    <!-- Opciones contextuales -->
+                    <StackPanel Spacing="2" Margin="0,8,0,0" IsVisible="{Binding Exporter.ShowThemeOption}">
+                        <TextBlock Classes="sectionTitle" Text="Tema del documento" />
+                        <RadioButton GroupName="ExportTheme" Content="Claro (ideal para imprimir)"
+                                     IsChecked="{Binding Exporter.IsLightTheme}" IsEnabled="{Binding !Exporter.IsExporting}" />
+                        <RadioButton GroupName="ExportTheme" Content="Oscuro"
+                                     IsChecked="{Binding Exporter.IsDarkTheme}" IsEnabled="{Binding !Exporter.IsExporting}" />
+                    </StackPanel>
+
+                    <StackPanel Spacing="2" Margin="0,8,0,0" IsVisible="{Binding Exporter.ShowSlideSplitOption}">
+                        <TextBlock Classes="sectionTitle" Text="Dividir diapositivas" />
+                        <RadioButton GroupName="SlideSplit" Content="Por títulos (# y ##)"
+                                     IsChecked="{Binding Exporter.SplitByHeadings}" IsEnabled="{Binding !Exporter.IsExporting}" />
+                        <RadioButton GroupName="SlideSplit" Content="Por separador (---)"
+                                     IsChecked="{Binding Exporter.SplitBySeparator}" IsEnabled="{Binding !Exporter.IsExporting}" />
+                    </StackPanel>
+
+                    <StackPanel Spacing="2" Margin="0,8,0,0" IsVisible="{Binding Exporter.ShowCsvOption}">
+                        <TextBlock Classes="sectionTitle" Text="Separador de columnas" />
+                        <RadioButton GroupName="CsvSep" Content="Coma (,)"
+                                     IsChecked="{Binding Exporter.CsvComma}" IsEnabled="{Binding !Exporter.IsExporting}" />
+                        <RadioButton GroupName="CsvSep" Content="Punto y coma (;)"
+                                     IsChecked="{Binding Exporter.CsvSemicolon}" IsEnabled="{Binding !Exporter.IsExporting}" />
+                    </StackPanel>
+                </StackPanel>
+            </ScrollViewer>
+        </DockPanel>
+    </Border>
+</UserControl>

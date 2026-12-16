@@ -98,12 +98,12 @@
                         <Image Grid.Column="1" Source="/Assets/mdfile.png" Width="18" Height="18" Margin="0,0,6,0"
                                RenderOptions.BitmapInterpolationMode="HighQuality" IsVisible="{Binding !IsFolder}" />
                         <TextBlock Grid.Column="1" Text="📁" Margin="0,0,6,0" VerticalAlignment="Center" IsVisible="{Binding IsFolder}" />
-                        <TextBlock Grid.Column="2" Classes="name" Text="{Binding Name}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"
+                        <TextBlock Grid.Column="2" Classes="name" Text="{Binding DisplayName}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"
                                    ToolTip.Tip="{Binding FullPath}" />
                         <Button Grid.Column="3" Classes="rowClose" IsVisible="{Binding IsRoot}"
                                 Command="{Binding $parent[TreeView].((vm:MainViewModel)DataContext).CloseItemCommand}"
                                 CommandParameter="{Binding}"
-                                AutomationProperties.Name="{Binding Name, StringFormat='Cerrar {0}'}"
+                                AutomationProperties.Name="{Binding DisplayName, StringFormat='Cerrar {0}'}"
                                 ToolTip.Tip="Cerrar (no borra nada del disco)">
                             <Path Data="M2,2 L10,10 M10,2 L2,10" Width="12" Height="12" StrokeThickness="1.6"
                                   StrokeLineCap="Round" Stroke="{Binding $parent[Button].Foreground}" />
@@ -204,13 +204,19 @@
                 <Button Content="☰" Click="TogglePane" ToolTip.Tip="Mostrar/ocultar explorador" />
                 <TextBlock Grid.Column="1" Margin="12,0" VerticalAlignment="Center"
                            Text="{Binding Title}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
-                <!-- Solo iconos: convertir, editar, guardar, cerrar documento, tema y acerca de -->
+                <!-- Solo iconos: importar, exportar, editar, guardar, cerrar documento, tema y acerca de -->
                 <StackPanel Grid.Column="2" Classes="toolbar" Orientation="Horizontal" Spacing="6">
                     <ToggleButton IsChecked="{Binding IsConverterOpen}"
                                   IsEnabled="{Binding !Converter.IsConverting}"
-                                  ToolTip.Tip="Convertir PDF / Office a Markdown (Ctrl+I)"
-                                  AutomationProperties.Name="Convertir documentos a Markdown">
+                                  ToolTip.Tip="Importar documentos a Markdown (Ctrl+I)"
+                                  AutomationProperties.Name="Importar documentos a Markdown">
                         <Path Data="M9.5,2 H3.5 A1,1 0 0 0 2.5,3 V13 A1,1 0 0 0 3.5,14 H9.5 M10.5,8 H14.5 M12.5,6 L14.5,8 L12.5,10 M5,6 H8.5 M5,9 H8.5" />
+                    </ToggleButton>
+                    <ToggleButton IsChecked="{Binding IsExportOpen}"
+                                  IsEnabled="{Binding HasDocument}"
+                                  ToolTip.Tip="Exportar documento a otro formato (Ctrl+E)"
+                                  AutomationProperties.Name="Exportar documento">
+                        <Path Data="M3,10.5 V13 A1,1 0 0 0 4,14 H12 A1,1 0 0 0 13,13 V10.5 M8,10.5 V2.5 M5,5.5 L8,2.5 L11,5.5" />
                     </ToggleButton>
                     <ToggleButton IsChecked="{Binding IsEditing}" ToolTip.Tip="Editar" AutomationProperties.Name="Editar"
                                   IsEnabled="{Binding FileName, Converter={x:Static ObjectConverters.IsNotNull}}">
@@ -318,8 +324,12 @@
                 </Grid>
             </SplitView.Pane>
 
-            <!-- Contenido: el visor centra el texto; el editor usa todo el ancho -->
+            <!-- Contenido: visor/editor en el área principal; paneles de importar y exportar acoplados a la derecha -->
             <DockPanel Margin="0,6,6,6">
+                <!-- Paneles verticales derechos bajo demanda (se instancian la primera vez que se abren) -->
+                <Panel Name="ConverterHost" DockPanel.Dock="Right" IsVisible="{Binding IsConverterOpen}" />
+                <Panel Name="ExportHost" DockPanel.Dock="Right" IsVisible="{Binding IsExportOpen}" />
+
                 <!-- Barra inferior: botón copiar, cantidad de caracteres y ancho de lectura. Solo en el área del visor -->
                 <Border DockPanel.Dock="Bottom" Classes="panel" Margin="0,6,0,0" Padding="10,0"
                         IsVisible="{Binding IsViewing}">
@@ -379,7 +389,7 @@
                                 <TextBlock Classes="plus" Text="+" />
                                 <Border Classes="key"><TextBlock Text="O" /></Border>
                                 <TextBlock Classes="comma" Text="," />
-                                <TextBlock Text="Convierte" />
+                                <TextBlock Text="Importa" />
                                 <Border Classes="key"><TextBlock Text="Ctrl" /></Border>
                                 <TextBlock Classes="plus" Text="+" />
                                 <Border Classes="key"><TextBlock Text="I" /></Border>
@@ -387,9 +397,6 @@
                                 <TextBlock Text="o Selecciona un Archivo para Iniciar a trabajar con Archivos MarkDown" TextWrapping="Wrap" />
                             </WrapPanel>
                         </StackPanel>
-
-                        <!-- Conversor integrado bajo demanda (ConverterPanel se instancia la primera vez que se abre) -->
-                        <Panel Name="ConverterHost" IsVisible="{Binding IsConverterOpen}" />
 
                         <!-- Visor nativo bajo demanda (NativeMarkdownHost se crea con el primer documento sin HTML) -->
                         <Panel Name="ViewerHost" />

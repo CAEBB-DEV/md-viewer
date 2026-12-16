@@ -1,5 +1,7 @@
 using System;
 using System.Collections.Generic;
+using System.Collections.Specialized;
+using System.ComponentModel;
 using System.IO;
 using IOPath = System.IO.Path;
 using System.Linq;
@@ -36,6 +38,10 @@ public partial class MainWindow : Window
     bool? _narrow;
     bool _closeConfirmed;
     bool _filesMinHeightPending;
+    bool _contentUpdatePending;
+    bool _widthUpdatePending;
+    int _webRenderVersion;
+    MainViewModel? _subscribedVm;
 
     // Hosts creados bajo demanda: mantener solo interfaces aquí evita que el CLR cargue
     // Markdown.Avalonia, AvaloniaEdit, TextMateSharp y NativeWebView durante el arranque.
@@ -43,6 +49,7 @@ public partial class MainWindow : Window
     IMarkdownEditorHost? _editor;
     IWebMarkdownHost? _webViewer;
     Control? _converterPanel;
+    Control? _exportPanel;
 
     string? _webRendered; // Markdown que tiene cargado el visor web
 
@@ -73,11 +80,25 @@ public partial class MainWindow : Window
                 if (!Vm.Converter.IsConverting) Vm.IsConverterOpen = !Vm.IsConverterOpen;
             }),
         });
+        KeyBindings.Add(new KeyBinding
+        {
+            Gesture = new KeyGesture(Key.E, KeyModifiers.Control),
+            Command = new RelayCommand(() =>
+            {
+                if (Vm.HasDocument && !Vm.Exporter.IsExporting) Vm.IsExportOpen = !Vm.IsExportOpen;
+            }),
+        });
         KeyDown += (_, e) =>
         {
-            if (e.Key == Key.Escape && Vm.IsConverterOpen && !Vm.Converter.IsConverting)
+            if (e.Key != Key.Escape) return;
+            if (Vm.IsConverterOpen && !Vm.Converter.IsConverting)
             {
                 Vm.IsConverterOpen = false;
+                e.Handled = true;
+            }
+            else if (Vm.IsExportOpen && !Vm.Exporter.IsExporting)
+            {
+                Vm.IsExportOpen = false;
                 e.Handled = true;
             }
         };
@@ -94,7 +115,7 @@ public partial class MainWindow : Window
         Split.PropertyChanged += (_, e) =>
         {
             if (e.Property == SplitView.IsPaneOpenProperty || e.Property == SplitView.DisplayModeProperty)
-                UpdateWebViewer();
+                ScheduleContentUpdate();
         };
     }
 
@@ -118,6 +139,14 @@ public partial class MainWindow : Window
         _nativeViewer = new NativeMarkdownHost(() => Clipboard, () => WidthSlider.Value);
         ViewerHost.Children.Add(_nativeViewer.Control);
         return _nativeViewer;
+    }
+
+    internal void WarmUpNativeViewer()
+    {
+        if (_nativeViewer is null && DataContext is MainViewModel { HasDocument: false })
+        {
+            EnsureNativeViewer();
+        }
     }
 
     [MethodImpl(MethodImplOptions.NoInlining)]
@@ -152,6 +181,36 @@ public partial class MainWindow : Window
         if (vm.IsConverterOpen) EnsureConverterPanel();
     }
 
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    void EnsureExportPanel()
+    {
+        if (_exportPanel is not null) return;
+        _exportPanel = new ExportPanel();
+        ExportHost.Children.Add(_exportPanel);
+    }
+
+    void UpdateExportPanel()
+    {
+        if (DataContext is not MainViewModel vm) return;
+        if (vm.IsExportOpen) EnsureExportPanel();
+    }
+
+    // Coalesce múltiples PropertyChanged durante Activate() en una sola actualización del visor/editor
+    void ScheduleContentUpdate()
+    {
+        if (_contentUpdatePending) return;
+        _contentUpdatePending = true;
+        Dispatcher.UIThread.Post(FlushContentUpdate, DispatcherPriority.Background);
+    }
+
+    void FlushContentUpdate()
+    {
+        _contentUpdatePending = false;
+        UpdateNativeViewer();
+        UpdateEditor();
+        UpdateWebViewer();
+    }
+
     void UpdateNativeViewer()
     {
         if (DataContext is not MainViewModel vm) return;
@@ -173,32 +232,48 @@ public partial class MainWindow : Window
         if (vm.ShowEditor)
         {
             var editor = EnsureEditor();
-            editor.ShowNode(vm.ActiveNode, vm.NotifyNodeEdited);
+            editor.ShowNode(vm.ActiveNode, vm.MarkNodeDirty);
             editor.IsVisible = true;
         }
         else if (_editor is not null)
         {
             _editor.IsVisible = false;
+            if (vm.ActiveNode is null)
+            {
+                _editor.ShowNode(null, vm.MarkNodeDirty);
+            }
         }
     }
 
     // Muestra el visor web cuando el documento tiene HTML y lo carga si cambió. Es una ventana nativa del sistema
     // (se dibuja encima de todo), así que se oculta mientras el explorador se superpone en ventanas angostas.
     [MethodImpl(MethodImplOptions.NoInlining)]
-    void UpdateWebViewer()
+    async void UpdateWebViewer()
     {
         if (DataContext is not MainViewModel vm) return;
+        var version = ++_webRenderVersion;
         var show = vm.ShowWebViewer && !(Split.DisplayMode == SplitViewDisplayMode.Overlay && Split.IsPaneOpen);
         if (show && !ReferenceEquals(_webRendered, vm.Markdown))
         {
+            var markdown = vm.Markdown;
+            var folder = vm.DocumentFolder;
+            var dark = IsDark;
+            var width = Math.Round(WidthSlider.Value / 2) * 2;
             try
             {
-                _webRendered = vm.Markdown;
+                var uri = await Task.Run(() => MarkdownHtml.WritePage(markdown, folder, dark, width));
+                if (version != _webRenderVersion) return;
+                if (!vm.ShowWebViewer || (Split.DisplayMode == SplitViewDisplayMode.Overlay && Split.IsPaneOpen)) return;
+
+                _webRendered = markdown;
                 var web = EnsureWebViewer();
-                web.Navigate(MarkdownHtml.WritePage(vm.Markdown, vm.DocumentFolder, IsDark, Math.Round(WidthSlider.Value / 2) * 2));
+                web.Navigate(uri);
+                web.IsVisible = true;
+                return;
             }
             catch (Exception)
             {
+                if (version != _webRenderVersion) return;
                 // Sin navegador del sistema (p. ej. Linux sin WebKitGTK): los documentos con HTML van al visor nativo
                 vm.WebViewerUnavailable = true;
                 show = false;
@@ -246,8 +321,9 @@ public partial class MainWindow : Window
 
     async void CopyMarkdownClick(object? sender, RoutedEventArgs e)
     {
-        if (Clipboard is null || string.IsNullOrEmpty(Vm.Markdown)) return;
-        await Clipboard.SetTextAsync(Vm.Markdown);
+        var content = Vm.GetActiveContent();
+        if (Clipboard is null || string.IsNullOrEmpty(content)) return;
+        await Clipboard.SetTextAsync(content);
     }
 
     void MainDragOver(object? sender, DragEventArgs e)
@@ -257,7 +333,7 @@ public partial class MainWindow : Window
             : DragDropEffects.None;
     }
 
-    void MainDrop(object? sender, DragEventArgs e)
+    async void MainDrop(object? sender, DragEventArgs e)
     {
         if (!e.DataTransfer.Contains(DataFormat.File)) return;
         var items = e.DataTransfer.TryGetFiles();
@@ -286,8 +362,8 @@ public partial class MainWindow : Window
 
         if (convertible.Count > 0)
         {
-            Vm.Converter.AddPaths(convertible);
             Vm.IsConverterOpen = true;
+            await Vm.Converter.AddPathsAsync(convertible);
         }
     }
 
@@ -302,7 +378,7 @@ public partial class MainWindow : Window
     void CreateFile(object? sender, RoutedEventArgs e)
     {
         Vm.NewDocument();
-        Dispatcher.UIThread.Post(() => _editor?.Focus(), DispatcherPriority.Loaded);
+        Dispatcher.UIThread.Post(() => _editor?.Focus(), DispatcherPriority.Background);
     }
 
     // Guardar un documento nuevo: el diálogo de guardar elige carpeta y nombre (.md)
@@ -410,11 +486,7 @@ public partial class MainWindow : Window
     {
         var node = ExplorerNodeAt(e);
         if (node is null) return;
-        if (!node.IsFolder)
-        {
-            if (Vm.IsConverterOpen) Vm.IsConverterOpen = false;
-            return;
-        }
+        if (!node.IsFolder) return;
         node.IsExpanded = !node.IsExpanded;
         _lastTappedFolder = node;
         _lastTappedExpanded = node.IsExpanded;
@@ -449,13 +521,20 @@ public partial class MainWindow : Window
         Split.IsPaneOpen = !narrow;
     }
 
-    // Barra inferior: ancho máximo del texto en el visor
+    // Barra inferior: ancho máximo del texto en el visor (coalescido durante el arrastre para evitar re-layout en cada píxel)
     void ViewerWidthChanged(object? sender, RangeBaseValueChangedEventArgs e)
     {
         ShowWidth();
-        _nativeViewer?.ApplyWidth(e.NewValue);
-        if (_webViewer?.IsVisible == true) _webViewer.SetWidth(e.NewValue);
-        else _webRendered = null; // se vuelve a generar con el ancho nuevo la próxima vez que se muestre
+        if (_widthUpdatePending) return;
+        _widthUpdatePending = true;
+        Dispatcher.UIThread.Post(() =>
+        {
+            _widthUpdatePending = false;
+            var width = WidthSlider.Value;
+            _nativeViewer?.ApplyWidth(width);
+            if (_webViewer?.IsVisible == true) _webViewer.SetWidth(width);
+            else _webRendered = null; // se vuelve a generar con el ancho nuevo la próxima vez que se muestre
+        }, DispatcherPriority.Background);
     }
 
     // Cuadro de texto del ancho: muestra el valor del slider; lo escrito se aplica con Enter (dentro de los límites)
@@ -487,34 +566,47 @@ public partial class MainWindow : Window
     protected override void OnDataContextChanged(EventArgs e)
     {
         base.OnDataContextChanged(e);
+        if (_subscribedVm is not null)
+        {
+            _subscribedVm.Files.CollectionChanged -= OnFilesCollectionChanged;
+            _subscribedVm.PropertyChanged -= OnVmPropertyChanged;
+            _subscribedVm.ReadEditorText = null;
+            _subscribedVm = null;
+        }
+
         if (DataContext is not MainViewModel vm) return;
+        _subscribedVm = vm;
         vm.ConfirmUnsaved = AskUnsavedAsync;
         vm.AskSavePath = AskSavePathAsync;
         vm.ExternalContentReloaded = (node, text) => _editor?.SyncExternalText(node, text);
-        vm.Files.CollectionChanged += (_, _) => QueueFilesMinHeight();
+        vm.ReadEditorText = node => _editor?.GetNodeText(node);
+        vm.Files.CollectionChanged += OnFilesCollectionChanged;
         QueueFilesMinHeight();
-        vm.PropertyChanged += (_, p) =>
+        vm.PropertyChanged += OnVmPropertyChanged;
+    }
+
+    void OnFilesCollectionChanged(object? sender, NotifyCollectionChangedEventArgs e) => QueueFilesMinHeight();
+
+    void OnVmPropertyChanged(object? sender, PropertyChangedEventArgs p)
+    {
+        switch (p.PropertyName)
         {
-            switch (p.PropertyName)
-            {
-                case nameof(MainViewModel.IsConverterOpen):
-                    UpdateConverterPanel();
-                    break;
-                case nameof(MainViewModel.ShowNativeViewer):
-                case nameof(MainViewModel.NativeMarkdown):
-                case nameof(MainViewModel.DocumentFolder):
-                    UpdateNativeViewer();
-                    break;
-                case nameof(MainViewModel.ShowEditor):
-                case nameof(MainViewModel.ActiveNode):
-                    UpdateEditor();
-                    break;
-                case nameof(MainViewModel.ShowWebViewer):
-                case nameof(MainViewModel.Markdown):
-                    UpdateWebViewer();
-                    break;
-            }
-        };
+            case nameof(MainViewModel.IsConverterOpen):
+                UpdateConverterPanel();
+                break;
+            case nameof(MainViewModel.IsExportOpen):
+                UpdateExportPanel();
+                break;
+            case nameof(MainViewModel.ShowNativeViewer):
+            case nameof(MainViewModel.NativeMarkdown):
+            case nameof(MainViewModel.DocumentFolder):
+            case nameof(MainViewModel.ShowEditor):
+            case nameof(MainViewModel.ActiveNode):
+            case nameof(MainViewModel.ShowWebViewer):
+            case nameof(MainViewModel.Markdown):
+                ScheduleContentUpdate();
+                break;
+        }
     }
 
     // Al cerrar con cambios pendientes, pregunta; nunca guarda por su cuenta

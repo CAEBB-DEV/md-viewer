@@ -120,7 +120,7 @@ public static class StructuredDataConverter
             case JsonValueKind.Array:
                 if (TryFormatJsonArrayAsTable(el, options.CompactTables, out var tableMd))
                 {
-                    if (sb.Length > 0 && !sb.ToString().EndsWith("\n\n", StringComparison.Ordinal))
+                    if (sb.Length > 0 && !EndsWithDoubleNewline(sb))
                     {
                         sb.Append(sb[^1] == '\n' ? '\n' : "\n\n");
                     }
@@ -322,7 +322,7 @@ public static class StructuredDataConverter
 
         if (depth == 0 && attrSuffix.Length == 0)
         {
-            if (sb.Length > 0 && !sb.ToString().EndsWith("\n\n", StringComparison.Ordinal))
+            if (sb.Length > 0 && !EndsWithDoubleNewline(sb))
             {
                 sb.Append(sb[^1] == '\n' ? '\n' : "\n\n");
             }
@@ -334,6 +334,9 @@ public static class StructuredDataConverter
         sb.Append(indent).Append("- **").Append(el.Name.LocalName).Append("**").Append(attrSuffix).Append('\n');
         RenderXmlChildren(children, sb, depth + 1, options);
     }
+
+    static bool EndsWithDoubleNewline(StringBuilder sb) =>
+        sb.Length >= 2 && sb[^1] == '\n' && sb[^2] == '\n';
 
     static bool TryFormatXmlGroupAsTable(List<XElement> items, bool compact, out string tableMd)
     {

@@ -12,7 +12,7 @@ namespace MdViewer.Tests;
 public sealed class ViewModelIntegrationTests
 {
     [Fact]
-    public void MainViewModel_IsConverterOpen_HidesViewerEmptyStateAndEditor()
+    public void MainViewModel_IsConverterOpen_KeepsMainContentVisibleAndTogglesWithExport()
     {
         var vm = new MainViewModel();
         Assert.Empty(vm.Files);
@@ -22,16 +22,26 @@ public sealed class ViewModelIntegrationTests
         Assert.False(vm.ShowEditor);
 
         vm.IsConverterOpen = true;
-        Assert.Equal("Convertir a Markdown", vm.Title);
-        Assert.False(vm.ShowEmptyState);
-        Assert.False(vm.ShowNativeViewer);
-        Assert.False(vm.ShowWebViewer);
-        Assert.False(vm.ShowEditor);
-        Assert.False(vm.IsViewing);
-
-        vm.IsConverterOpen = false;
-        Assert.True(vm.ShowEmptyState);
         Assert.Equal("MD Viewer", vm.Title);
+        Assert.True(vm.ShowEmptyState);
+        Assert.False(vm.IsExportOpen);
+
+        vm.OpenGeneratedDocument("nota.md", "# Contenido");
+        Assert.True(vm.ShowNativeViewer);
+        Assert.True(vm.IsViewing);
+
+        vm.IsConverterOpen = true;
+        Assert.True(vm.ShowNativeViewer);
+        Assert.True(vm.IsViewing);
+        Assert.Equal("nota.md •", vm.Title);
+
+        vm.IsExportOpen = true;
+        Assert.True(vm.IsExportOpen);
+        Assert.False(vm.IsConverterOpen);
+
+        vm.IsConverterOpen = true;
+        Assert.True(vm.IsConverterOpen);
+        Assert.False(vm.IsExportOpen);
     }
 
     [Fact]
@@ -97,6 +107,114 @@ public sealed class ViewModelIntegrationTests
         Assert.Single(vm.Converter.Items);
         Assert.True(vm.Converter.Items[0].IsError);
         Assert.False(string.IsNullOrWhiteSpace(vm.Error));
+    }
+
+    [Fact]
+    public void FsNode_DisplayName_HidesMdExtensionForFilesOnly()
+    {
+        var file = new FsNode("Manual.md", "/tmp/Manual.md", isFolder: false);
+        Assert.Equal("Manual.md", file.Name);
+        Assert.Equal("Manual", file.DisplayName);
+
+        var upperFile = new FsNode("NOTAS.MD", "/tmp/NOTAS.MD", isFolder: false);
+        Assert.Equal("NOTAS", upperFile.DisplayName);
+
+        var folder = new FsNode("docs.md", "/tmp/docs.md", isFolder: true);
+        Assert.Equal("docs.md", folder.DisplayName);
+
+        var untitled = FsNode.Untitled("Sin título-1.md");
+        Assert.Equal("Sin título-1", untitled.DisplayName);
+
+        untitled.AssignPath("/tmp/guardado.md");
+        Assert.Equal("guardado.md", untitled.Name);
+        Assert.Equal("guardado", untitled.DisplayName);
+    }
+
+    [Fact]
+    public void MainViewModel_Load_SkipsDiskReadWhenFileUnchangedAndReloadsOnChange()
+    {
+        using var tmp = new TempDir();
+        var file1 = tmp.FilePath("uno.md");
+        var file2 = tmp.FilePath("dos.md");
+        File.WriteAllText(file1, "# Uno\n\nTexto original.");
+        File.WriteAllText(file2, "# Dos\n\nOtro texto.");
+
+        var vm = new MainViewModel();
+        vm.OpenFiles([file1, file2]);
+        var node1 = vm.Files.First(f => f.FullPath == file1);
+        var node2 = vm.Files.First(f => f.FullPath == file2);
+
+        // Volver a node1 sin cambios en disco reutiliza el mismo string en memoria (sin File.ReadAllText)
+        vm.SelectedFile = node1;
+        var cachedText = node1.Content;
+        vm.SelectedFile = node2;
+        vm.SelectedFile = node1;
+        Assert.Same(cachedText, node1.Content);
+
+        // Si cambia en disco (contenido distinto y timestamp posterior), lo recarga al seleccionar
+        vm.SelectedFile = node2;
+        File.WriteAllText(file1, "# Uno\n\nActualizado desde fuera.");
+        File.SetLastWriteTimeUtc(file1, System.DateTime.UtcNow.AddSeconds(5));
+        vm.SelectedFile = node1;
+
+        Assert.Equal("# Uno\n\nActualizado desde fuera.", vm.Markdown);
+        Assert.False(vm.IsDirty);
+    }
+
+    [Fact]
+    public void MarkdownHtml_ContainsHtml_FastPathAndAccuracy()
+    {
+        Assert.False(MarkdownHtml.ContainsHtml("Texto plano sin corchetes."));
+        Assert.False(MarkdownHtml.ContainsHtml("Si a < b entonces <https://ejemplo.com>."));
+        Assert.False(MarkdownHtml.ContainsHtml("```html\n<div class=\"x\">hola</div>\n```\nY código `<span/>` en línea."));
+        Assert.False(MarkdownHtml.ContainsHtml("```md\n<div>cerca sin cerrar\n"));
+        Assert.False(MarkdownHtml.ContainsHtml("Código ``con `<tag>` adentro`` en línea."));
+        Assert.True(MarkdownHtml.ContainsHtml("<p align=\"center\">Hola</p>"));
+        Assert.True(MarkdownHtml.ContainsHtml("```md\n<div>bloque</div>\n```\nLuego <br/> real."));
+        Assert.True(MarkdownHtml.ContainsHtml("Texto\n\n<!-- comentario -->\n"));
+    }
+
+    [Fact]
+    public async Task ConvertViewModel_AddPathsAsync_DeduplicatesAndEnumeratesInBackground()
+    {
+        using var tmp = new TempDir();
+        var sub = Path.Combine(tmp.Path, "sub");
+        Directory.CreateDirectory(sub);
+        var json1 = Path.Combine(sub, "datos.json");
+        var html2 = Path.Combine(tmp.Path, "pagina.html");
+        File.WriteAllText(json1, "{\"a\":1}");
+        File.WriteAllText(html2, "<p>Hola</p>");
+
+        var vm = new ConvertViewModel();
+        var added = await vm.AddPathsAsync([tmp.Path, json1, html2]);
+
+        Assert.Equal(2, added);
+        Assert.Equal(2, vm.Items.Count);
+        Assert.True(vm.CanConvert);
+
+        var addedAgain = await vm.AddPathsAsync([json1]);
+        Assert.Equal(0, addedAgain);
+        Assert.Equal(2, vm.Items.Count);
+    }
+
+    [Fact]
+    public void MainViewModel_DeferredEditorSync_MarksDirtyAndReadsContentOnDemand()
+    {
+        var vm = new MainViewModel();
+        vm.NewDocument();
+        var node = vm.ActiveNode!;
+        var liveEditorBuffer = "# Título inicial";
+        vm.ReadEditorText = n => n == node ? liveEditorBuffer : null;
+
+        vm.MarkNodeDirty(node);
+        Assert.True(vm.IsDirty);
+        Assert.Equal("", vm.Markdown); // aún en modo edición
+
+        liveEditorBuffer = "# Editado diferido";
+        Assert.Equal("# Editado diferido", vm.GetActiveContent());
+
+        vm.IsEditing = false;
+        Assert.Equal("# Editado diferido", vm.Markdown);
     }
 
     static void CreateSimpleDocx(string path, string text)

@@ -21,6 +21,17 @@ public static class RtfConverter
         "xmlnstbl", "ftnsep", "ftnsepc", "aftnsep", "aftnsepc",
     };
 
+    static readonly char[] Cp1252Chars = BuildCp1252Table();
+
+    static char[] BuildCp1252Table()
+    {
+        Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
+        var cp1252 = Encoding.GetEncoding(1252);
+        var bytes = new byte[256];
+        for (var k = 0; k < 256; k++) bytes[k] = (byte)k;
+        return cp1252.GetChars(bytes);
+    }
+
     public static string Convert(string filePath, ConversionOptions options, List<string> warnings)
     {
         var rtf = File.ReadAllText(filePath, Encoding.Latin1);
@@ -29,7 +40,6 @@ public static class RtfConverter
             throw new InvalidOperationException("El archivo .rtf no tiene una cabecera RTF válida.");
         }
 
-        var cp1252 = Encoding.GetEncoding(1252);
         var output = new StringBuilder();
         var cellBuffer = new StringBuilder();
         var currentRow = new List<string>();
@@ -115,7 +125,7 @@ public static class RtfConverter
                     if (i + 2 < rtf.Length &&
                         byte.TryParse(rtf.AsSpan(i + 1, 2), NumberStyles.HexNumber, null, out var b))
                     {
-                        AppendText(cp1252.GetString([b]));
+                        AppendChar(Cp1252Chars[b]);
                         i += 3;
                     }
                     else i++;

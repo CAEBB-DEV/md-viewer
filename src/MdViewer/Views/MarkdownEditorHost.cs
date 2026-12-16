@@ -16,8 +16,9 @@ internal interface IMarkdownEditorHost
 {
     Control Control { get; }
     bool IsVisible { get; set; }
-    void ShowNode(FsNode? node, Action<FsNode, string> onEdited);
+    void ShowNode(FsNode? node, Action<FsNode> onDirty);
     void SyncExternalText(FsNode node, string text);
+    string? GetNodeText(FsNode node);
     void ApplyTheme(bool isDark);
     void Focus();
 }
@@ -34,6 +35,7 @@ internal sealed class MarkdownEditorHost : IMarkdownEditorHost
     TextMate.Installation? _textMate;
     bool _suppressChange;
     bool _isDark;
+    Action<FsNode>? _onDirty;
 
     public Control Control => _editor;
 
@@ -66,8 +68,9 @@ internal sealed class MarkdownEditorHost : IMarkdownEditorHost
         InstallHighlighting();
     }
 
-    public void ShowNode(FsNode? node, Action<FsNode, string> onEdited)
+    public void ShowNode(FsNode? node, Action<FsNode> onDirty)
     {
+        _onDirty = onDirty;
         if (node is null)
         {
             _editor.Document = _emptyDocument;
@@ -79,7 +82,7 @@ internal sealed class MarkdownEditorHost : IMarkdownEditorHost
             doc = new TextDocument(node.Content ?? "");
             doc.TextChanged += (_, _) =>
             {
-                if (!_suppressChange) onEdited(node, doc.Text);
+                if (!_suppressChange) _onDirty?.Invoke(node);
             };
             node.EditorDocument = doc;
         }
@@ -93,6 +96,9 @@ internal sealed class MarkdownEditorHost : IMarkdownEditorHost
             _editor.Document = doc;
         }
     }
+
+    public string? GetNodeText(FsNode node) =>
+        node.EditorDocument is TextDocument doc ? doc.Text : null;
 
     public void SyncExternalText(FsNode node, string text)
     {
