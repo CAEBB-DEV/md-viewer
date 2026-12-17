@@ -1,5 +1,8 @@
 using System;
 using System.IO;
+using System.Linq;
+using Avalonia.Controls;
+using Avalonia.Layout;
 using MdViewer.Views;
 using Xunit;
 
@@ -66,5 +69,34 @@ public sealed class StickyCopyButtonTests
         Assert.Contains(".code-toolbar", html, StringComparison.Ordinal);
         Assert.Contains("position: sticky", html, StringComparison.Ordinal);
         Assert.Contains("wrap.className = 'code-block'", html, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void AttachPlainCodeBlockCopyButton_WrapsPlainBlockAndIsIdempotent()
+    {
+        var scrollViewer = new ScrollViewer
+        {
+            Content = new TextBlock { Text = "echo hola\necho mundo" },
+        };
+        scrollViewer.Classes.Add("CodeBlock");
+
+        var border = new Border { Child = scrollViewer };
+        border.Classes.Add("CodeBlock");
+
+        // Primera llamada: envuelve ScrollViewer + Button.CopyButton en un Panel y permanece oculto hasta hover
+        Assert.True(NativeMarkdownHost.AttachPlainCodeBlockCopyButton(border, () => null));
+        var wrapper = Assert.IsType<Panel>(border.Child);
+        Assert.Equal(2, wrapper.Children.Count);
+        Assert.Same(scrollViewer, wrapper.Children[0]);
+
+        var button = Assert.IsType<Button>(wrapper.Children[1]);
+        Assert.Contains("CopyButton", button.Classes);
+        Assert.Equal(HorizontalAlignment.Right, button.HorizontalAlignment);
+        Assert.Equal(VerticalAlignment.Top, button.VerticalAlignment);
+        Assert.False(button.IsVisible);
+
+        // Idempotente si vuelve a ejecutarse Loaded sobre el mismo bloque
+        Assert.False(NativeMarkdownHost.AttachPlainCodeBlockCopyButton(border, () => null));
+        Assert.Single(wrapper.Children.OfType<Button>());
     }
 }

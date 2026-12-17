@@ -9,6 +9,7 @@ using Avalonia.Controls.Shapes;
 using Avalonia.Input;
 using Avalonia.Input.Platform;
 using Avalonia.Interactivity;
+using Avalonia.Layout;
 using Avalonia.Markup.Xaml.Styling;
 using Avalonia.Media;
 using Avalonia.Styling;
@@ -53,36 +54,85 @@ internal sealed class NativeMarkdownHost : INativeMarkdownHost
     static readonly ConditionalWeakTable<MarkdownScrollViewer, ViewerSlot> Owners = new();
     static Geometry? _copyIcon;
 
-    // Markdown.Avalonia crea por código el botón de copiar de los bloques de código con el texto "Copy"
-    // (LoadedEvent es directo en Avalonia, por eso se captura con AddClassHandler y se enlaza al visor dueño).
-    static NativeMarkdownHost() => Control.LoadedEvent.AddClassHandler<Button>((button, _) =>
+    // Markdown.Avalonia crea por código el botón de copiar en bloques con lenguaje, pero los bloques planos
+    // ("```" sin lenguaje) son Border.CodeBlock -> ScrollViewer.CodeBlock -> TextBlock sin botón: los envolvemos igual.
+    // LoadedEvent es directo en Avalonia, por eso ambos se capturan con AddClassHandler y se enlazan al visor dueño.
+    static NativeMarkdownHost()
     {
-        if (!button.Classes.Contains("CopyButton")) return;
-
-        if (button.Content is not Path)
+        Control.LoadedEvent.AddClassHandler<Button>((button, _) =>
         {
-            var icon = new Path
+            if (!button.Classes.Contains("CopyButton")) return;
+
+            if (button.Content is not Path)
             {
-                Data = _copyIcon ??= Geometry.Parse(
-                    "M5.5,1.5 H13.5 A1,1 0 0 1 14.5,2.5 V10.5 A1,1 0 0 1 13.5,11.5 H5.5 A1,1 0 0 1 4.5,10.5 V2.5 A1,1 0 0 1 5.5,1.5 Z " +
-                    "M4.5,4.5 H2.5 A1,1 0 0 0 1.5,5.5 V13.5 A1,1 0 0 0 2.5,14.5 H10.5 A1,1 0 0 0 11.5,13.5 V11.5"),
-                Width = 16,
-                Height = 16,
-                StrokeThickness = 1.4,
-                StrokeLineCap = PenLineCap.Round,
-            };
-            icon.Bind(Shape.StrokeProperty, button.GetObservable(TemplatedControl.ForegroundProperty));
-            button.Content = icon;
-            button.Cursor = new Cursor(StandardCursorType.Hand);
-            ToolTip.SetTip(button, "Copiar");
+                var icon = new Path
+                {
+                    Data = _copyIcon ??= Geometry.Parse(
+                        "M5.5,1.5 H13.5 A1,1 0 0 1 14.5,2.5 V10.5 A1,1 0 0 1 13.5,11.5 H5.5 A1,1 0 0 1 4.5,10.5 V2.5 A1,1 0 0 1 5.5,1.5 Z " +
+                        "M4.5,4.5 H2.5 A1,1 0 0 0 1.5,5.5 V13.5 A1,1 0 0 0 2.5,14.5 H10.5 A1,1 0 0 0 11.5,13.5 V11.5"),
+                    Width = 16,
+                    Height = 16,
+                    StrokeThickness = 1.4,
+                    StrokeLineCap = PenLineCap.Round,
+                };
+                icon.Bind(Shape.StrokeProperty, button.GetObservable(TemplatedControl.ForegroundProperty));
+                button.Content = icon;
+                button.Cursor = new Cursor(StandardCursorType.Hand);
+                ToolTip.SetTip(button, "Copiar");
+            }
+
+            if (button.FindAncestorOfType<MarkdownScrollViewer>() is { } viewer &&
+                Owners.TryGetValue(viewer, out var slot))
+            {
+                slot.Host.AttachCopyButton(slot, button);
+            }
+        });
+
+        Control.LoadedEvent.AddClassHandler<Border>((border, _) =>
+        {
+            if (!border.Classes.Contains("CodeBlock") || border.Child is not ScrollViewer) return;
+
+            if (border.FindAncestorOfType<MarkdownScrollViewer>() is { } viewer &&
+                Owners.TryGetValue(viewer, out var slot))
+            {
+                AttachPlainCodeBlockCopyButton(border, slot.Host._getClipboard);
+            }
+        });
+    }
+
+    internal static bool AttachPlainCodeBlockCopyButton(Border border, Func<IClipboard?> getClipboard)
+    {
+        if (!border.Classes.Contains("CodeBlock") ||
+            border.Child is not ScrollViewer { Content: TextBlock codeText } scrollViewer)
+        {
+            return false;
         }
 
-        if (button.FindAncestorOfType<MarkdownScrollViewer>() is { } viewer &&
-            Owners.TryGetValue(viewer, out var slot))
+        var copyButton = new Button
         {
-            slot.Host.AttachCopyButton(slot, button);
-        }
-    });
+            HorizontalAlignment = HorizontalAlignment.Right,
+            VerticalAlignment = VerticalAlignment.Top,
+        };
+        copyButton.Classes.Add("CopyButton");
+        copyButton.Bind(Visual.IsVisibleProperty, border.GetObservable(InputElement.IsPointerOverProperty));
+
+        copyButton.Click += async (_, _) =>
+        {
+            var text = codeText.Text;
+            var clipboard = getClipboard() ?? TopLevel.GetTopLevel(copyButton)?.Clipboard;
+            if (clipboard is not null && !string.IsNullOrEmpty(text))
+            {
+                await clipboard.SetTextAsync(text);
+            }
+        };
+
+        border.Child = null;
+        var wrapper = new Panel();
+        wrapper.Children.Add(scrollViewer);
+        wrapper.Children.Add(copyButton);
+        border.Child = wrapper;
+        return true;
+    }
 
     readonly Panel _container = new() { IsVisible = false };
     readonly List<ViewerSlot> _slots = new(MaxCachedViewers);
@@ -296,11 +346,14 @@ internal sealed class NativeMarkdownHost : INativeMarkdownHost
         Dispatcher.UIThread.Post(() => UpdateCopyButtonPosition(slot, button), DispatcherPriority.Render);
     }
 
+    static bool IsInternalCodeScrollViewer(ScrollViewer sv) =>
+        sv.Classes.Contains("CodeBlock") || sv.FindAncestorOfType<AvaloniaEdit.TextEditor>() is not null;
+
     static void OnViewerScrollChanged(ViewerSlot slot, ScrollChangedEventArgs e)
     {
         if (e.Source is not ScrollViewer sv) return;
-        // Ignora los ScrollViewer horizontales internos de cada bloque de código (TextEditor)
-        if (sv.FindAncestorOfType<AvaloniaEdit.TextEditor>() is not null) return;
+        // Ignora los ScrollViewer horizontales internos de cada bloque de código (TextEditor o bloque plano)
+        if (IsInternalCodeScrollViewer(sv)) return;
 
         slot.ScrollViewer = sv;
         UpdateSlotCopyButtonPositions(slot);
@@ -322,7 +375,7 @@ internal sealed class NativeMarkdownHost : INativeMarkdownHost
         if (sv is null || !sv.IsAttachedToVisualTree())
         {
             sv = button.FindAncestorOfType<ScrollViewer>();
-            while (sv is not null && sv.FindAncestorOfType<AvaloniaEdit.TextEditor>() is not null)
+            while (sv is not null && IsInternalCodeScrollViewer(sv))
             {
                 sv = sv.FindAncestorOfType<ScrollViewer>();
             }

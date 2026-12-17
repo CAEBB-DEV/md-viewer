@@ -210,7 +210,7 @@
                                   IsEnabled="{Binding !Converter.IsConverting}"
                                   ToolTip.Tip="Importar documentos a Markdown (Ctrl+I)"
                                   AutomationProperties.Name="Importar documentos a Markdown">
-                        <Path Data="M9.5,2 H3.5 A1,1 0 0 0 2.5,3 V13 A1,1 0 0 0 3.5,14 H9.5 M10.5,8 H14.5 M12.5,6 L14.5,8 L12.5,10 M5,6 H8.5 M5,9 H8.5" />
+                        <Path Data="M3,10.5 V13 A1,1 0 0 0 4,14 H12 A1,1 0 0 0 13,13 V10.5 M8,2.5 V10.5 M5,7.5 L8,10.5 L11,7.5" />
                     </ToggleButton>
                     <ToggleButton IsChecked="{Binding IsExportOpen}"
                                   IsEnabled="{Binding HasDocument}"
