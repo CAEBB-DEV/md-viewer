@@ -41,6 +41,7 @@ static class MarkdownHtml
         window.setTheme = dark => document.documentElement.dataset.theme = dark ? 'dark' : 'light';
         window.setWidth = px => document.documentElement.style.setProperty('--max-width', px + 'px');
         window.setCanSave = canSave => document.getElementById('btn-save')?.classList.toggle('hidden', !canSave);
+        window.setCanReveal = v => document.documentElement.dataset.canReveal = v ? 'true' : 'false';
         const icon = '<svg viewBox="0 0 16 16"><path d="M5.5,1.5H13.5A1,1 0 0 1 14.5,2.5V10.5A1,1 0 0 1 13.5,11.5H5.5A1,1 0 0 1 4.5,10.5V2.5A1,1 0 0 1 5.5,1.5Z M4.5,4.5H2.5A1,1 0 0 0 1.5,5.5V13.5A1,1 0 0 0 2.5,14.5H10.5A1,1 0 0 0 11.5,13.5V11.5"/></svg>';
         for (const pre of document.querySelectorAll('pre')) {
           const wrap = document.createElement('div');
@@ -58,6 +59,53 @@ static class MarkdownHtml
           pre.parentNode.insertBefore(wrap, pre);
           wrap.append(bar, pre);
         }
+        let ctxMenu, ctxCopy, ctxReveal;
+        const hideCtx = () => ctxMenu?.classList.add('hidden');
+        const ensureCtx = () => {
+          if (ctxMenu) return ctxMenu;
+          ctxMenu = document.createElement('div');
+          ctxMenu.className = 'ctx-menu hidden';
+          const add = (label, shortcut, fn) => {
+            const b = document.createElement('button');
+            b.type = 'button'; b.className = 'ctx-item';
+            const s = document.createElement('span'); s.textContent = label; b.append(s);
+            if (shortcut) { const k = document.createElement('span'); k.className = 'ctx-shortcut'; k.textContent = shortcut; b.append(k); }
+            b.onclick = e => { e.stopPropagation(); hideCtx(); fn(); };
+            ctxMenu.append(b);
+            return b;
+          };
+          const sep = () => { const d = document.createElement('div'); d.className = 'ctx-sep'; ctxMenu.append(d); };
+          ctxCopy = add('Copiar', 'Ctrl+C', () => document.execCommand('copy'));
+          add('Seleccionar todo', 'Ctrl+A', () => {
+            const r = document.createRange();
+            const kids = [...document.body.children].filter(el => !el.classList.contains('doc-actions') && !el.classList.contains('ctx-menu') && el.tagName !== 'SCRIPT');
+            if (!kids.length) return;
+            r.setStartBefore(kids[0]); r.setEndAfter(kids[kids.length - 1]);
+            const sel = window.getSelection(); sel.removeAllRanges(); sel.addRange(r);
+          });
+          add('Copiar contenido Markdown', '', () => { location.href = 'mdviewer://copy-md'; });
+          sep();
+          add('Editar documento', '', () => { location.href = 'mdviewer://edit'; });
+          add('Exportar...', '', () => { location.href = 'mdviewer://export'; });
+          ctxReveal = add('Mostrar en el explorador de archivos', '', () => { location.href = 'mdviewer://reveal'; });
+          document.body.append(ctxMenu);
+          return ctxMenu;
+        };
+        document.addEventListener('contextmenu', e => {
+          e.preventDefault();
+          const m = ensureCtx();
+          ctxCopy.disabled = !(window.getSelection()?.toString().length > 0);
+          ctxReveal.disabled = document.documentElement.dataset.canReveal !== 'true';
+          m.classList.remove('hidden');
+          const r = m.getBoundingClientRect();
+          m.style.left = Math.max(4, Math.min(e.clientX, window.innerWidth - r.width - 4)) + 'px';
+          m.style.top = Math.max(4, Math.min(e.clientY, window.innerHeight - r.height - 4)) + 'px';
+        });
+        document.addEventListener('click', hideCtx);
+        document.addEventListener('scroll', hideCtx, true);
+        document.addEventListener('keydown', e => { if (e.key === 'Escape') hideCtx(); });
+        window.addEventListener('resize', hideCtx);
+        window.addEventListener('blur', hideCtx);
         """;
 
     static int _pageSlot;
@@ -266,7 +314,7 @@ static class MarkdownHtml
     /// Escribe la página en un archivo temporal y devuelve su dirección. Se abre como archivo (no como texto) para
     /// que el navegador permita cargar las imágenes locales; &lt;base&gt; las resuelve desde la carpeta del documento.
     /// </summary>
-    public static Uri WritePage(string markdown, string? documentFolder, bool dark, double maxWidth, bool canSave = false)
+    public static Uri WritePage(string markdown, string? documentFolder, bool dark, double maxWidth, bool canSave = false, bool canReveal = false)
     {
         var slot = (Interlocked.Increment(ref _pageSlot) & 1);
         var page = Path.Combine(Path.GetTempPath(), "MdViewer", $"vista-{slot}.html");
@@ -274,16 +322,16 @@ static class MarkdownHtml
         var baseHref = documentFolder is null
             ? ""
             : $"<base href=\"{new Uri(Path.TrimEndingDirectorySeparator(documentFolder) + Path.DirectorySeparatorChar).AbsoluteUri}\">";
-        File.WriteAllText(page, ToHtml(markdown, baseHref, dark, maxWidth, canSave));
+        File.WriteAllText(page, ToHtml(markdown, baseHref, dark, maxWidth, canSave, canReveal));
         return new Uri(page);
     }
 
-    static string ToHtml(string markdown, string baseHref, bool dark, double maxWidth, bool canSave) =>
-        ToHtml(markdown, Css.Value, baseHref, dark, maxWidth, canSave);
+    static string ToHtml(string markdown, string baseHref, bool dark, double maxWidth, bool canSave, bool canReveal) =>
+        ToHtml(markdown, Css.Value, baseHref, dark, maxWidth, canSave, canReveal);
 
-    internal static string ToHtml(string markdown, string css, string baseHref, bool dark, double maxWidth, bool canSave = false) => $$"""
+    internal static string ToHtml(string markdown, string css, string baseHref, bool dark, double maxWidth, bool canSave = false, bool canReveal = false) => $$"""
         <!DOCTYPE html>
-        <html data-theme="{{(dark ? "dark" : "light")}}" style="--max-width:{{maxWidth:0}}px">
+        <html data-theme="{{(dark ? "dark" : "light")}}" data-can-reveal="{{(canReveal ? "true" : "false")}}" style="--max-width:{{maxWidth:0}}px">
         <head>
         <meta charset="utf-8">
         {{baseHref}}

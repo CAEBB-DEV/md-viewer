@@ -14,6 +14,14 @@ namespace MdViewer.ViewModels;
 
 public enum UnsavedChoice { Save, Discard, Cancel }
 
+public readonly record struct EditorStatus(
+    int Line,
+    int Column,
+    int LineCount,
+    int CharacterCount,
+    int SelectedCharacters,
+    int SelectedLines);
+
 /// <summary>
 /// Explorador y documento mostrado. Como las pestañas de VS Code: "Archivos" lista los archivos abiertos, cada uno
 /// con sus propios cambios sin guardar. Un clic en "Carpetas" abre una vista previa que no se lista; pasa a
@@ -30,6 +38,8 @@ public partial class MainViewModel : ObservableObject, IDisposable
 
     static readonly StringComparer PathComparer =
         OperatingSystem.IsLinux() ? StringComparer.Ordinal : StringComparer.OrdinalIgnoreCase;
+
+    static readonly CultureInfo EsCulture = CultureInfo.GetCultureInfo("es");
 
     const int MaxPreviewCache = 16;
     readonly Dictionary<string, FsNode> _previewCache = new(PathComparer);
@@ -64,7 +74,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
 
     /// <summary>Texto que se muestra en la vista; se actualiza al salir del modo edición.</summary>
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(NativeMarkdown), nameof(CharacterSummary))]
+    [NotifyPropertyChangedFor(nameof(NativeMarkdown))]
     public partial string Markdown { get; set; } = "";
 
     /// <summary>El documento tiene HTML: se muestra con el visor web (si no, con el nativo, que es más rápido).</summary>
@@ -78,6 +88,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
 
     partial void OnMarkdownChanged(string value)
     {
+        UpdateCharacterSummary();
         if (WebViewerUnavailable)
         {
             UsesHtml = false;
@@ -156,15 +167,140 @@ public partial class MainViewModel : ObservableObject, IDisposable
     /// <summary>Hay un archivo abierto en modo visualización (muestra la barra de ancho de lectura).</summary>
     public bool IsViewing => FileName is not null && !IsEditing;
 
-    /// <summary>Conteo de caracteres del documento mostrado.</summary>
-    public string CharacterSummary
+    string _characterSummary = string.Empty;
+    (int Characters, int Words, int Lines) _lastMetrics = (0, 0, 1);
+    bool _suppressSummaryUpdate;
+
+    /// <summary>Conteo cacheado de caracteres, palabras y líneas del documento en modo lectura.</summary>
+    public string CharacterSummary => _characterSummary;
+
+    EditorStatus _editorStatus = new(1, 1, 1, 0, 0, 0);
+    public EditorStatus EditorStatus => _editorStatus;
+
+    string _editorStatsSummary = FormatEditorStats(new(1, 1, 1, 0, 0, 0));
+    public string EditorStatsSummary => _editorStatsSummary;
+
+    string _editorPositionSummary = "Ln 1, Col 1";
+    public string EditorPositionSummary => _editorPositionSummary;
+
+    void UpdateCharacterSummary()
     {
-        get
+        if (_suppressSummaryUpdate) return;
+
+        string next;
+        if (FileName is null)
         {
-            if (FileName is null) return string.Empty;
-            var chars = Markdown.Length.ToString("N0", CultureInfo.GetCultureInfo("es"));
-            return $"{chars} {(Markdown.Length == 1 ? "carácter" : "caracteres")}";
+            _lastMetrics = (0, 0, 1);
+            next = string.Empty;
         }
+        else
+        {
+            _lastMetrics = ComputeDocumentMetrics(Markdown.AsSpan());
+            next = FormatDocumentMetrics(_lastMetrics);
+        }
+
+        if (!string.Equals(_characterSummary, next, StringComparison.Ordinal))
+        {
+            _characterSummary = next;
+            OnPropertyChanged(nameof(CharacterSummary));
+        }
+    }
+
+    internal static (int Characters, int Words, int Lines) ComputeDocumentMetrics(ReadOnlySpan<char> text)
+    {
+        if (text.IsEmpty) return (0, 0, 1);
+
+        var words = 0;
+        var lines = 1;
+        var inWord = false;
+
+        foreach (var ch in text)
+        {
+            if (ch == '\n') lines++;
+            if (char.IsWhiteSpace(ch))
+            {
+                inWord = false;
+            }
+            else if (!inWord)
+            {
+                inWord = true;
+                words++;
+            }
+        }
+
+        return (text.Length, words, lines);
+    }
+
+    static string FormatDocumentMetrics((int Characters, int Words, int Lines) metrics)
+    {
+        var (chars, words, lines) = metrics;
+        return $"{chars.ToString("N0", EsCulture)} {(chars == 1 ? "carácter" : "caracteres")} · " +
+               $"{words.ToString("N0", EsCulture)} {(words == 1 ? "palabra" : "palabras")} · " +
+               $"{lines.ToString("N0", EsCulture)} {(lines == 1 ? "línea" : "líneas")}";
+    }
+
+    static string FormatEditorStats(EditorStatus s)
+    {
+        var baseStats = $"{s.CharacterCount.ToString("N0", EsCulture)} {(s.CharacterCount == 1 ? "carácter" : "caracteres")} · " +
+                        $"{s.LineCount.ToString("N0", EsCulture)} {(s.LineCount == 1 ? "línea" : "líneas")}";
+        if (s.SelectedCharacters <= 0) return baseStats;
+
+        var selCount = s.SelectedCharacters.ToString("N0", EsCulture);
+        if (s.SelectedLines > 1)
+            return $"{baseStats} · {selCount} seleccionados ({s.SelectedLines.ToString("N0", EsCulture)} líneas)";
+
+        return $"{baseStats} · {selCount} {(s.SelectedCharacters == 1 ? "seleccionado" : "seleccionados")}";
+    }
+
+    public void UpdateEditorStatus(EditorStatus status)
+    {
+        var prev = _editorStatus;
+        if (prev == status) return;
+        _editorStatus = status;
+
+        if (prev.CharacterCount != status.CharacterCount
+            || prev.LineCount != status.LineCount
+            || prev.SelectedCharacters != status.SelectedCharacters
+            || prev.SelectedLines != status.SelectedLines)
+        {
+            _editorStatsSummary = FormatEditorStats(status);
+            OnPropertyChanged(nameof(EditorStatsSummary));
+        }
+
+        if (prev.Line != status.Line || prev.Column != status.Column)
+        {
+            _editorPositionSummary = $"Ln {status.Line}, Col {status.Column}";
+            OnPropertyChanged(nameof(EditorPositionSummary));
+        }
+    }
+
+    public static bool TryParseGoToLine(string? input, int maxLine, out int line, out int column)
+    {
+        line = 1;
+        column = 1;
+        if (string.IsNullOrWhiteSpace(input)) return false;
+
+        var span = input.AsSpan().Trim();
+        if (span.StartsWith(":")) span = span[1..].TrimStart();
+        if (span.IsEmpty) return false;
+
+        var sepIndex = span.IndexOfAny(":, \t".AsSpan());
+        var lineSpan = sepIndex < 0 ? span : span[..sepIndex];
+        if (!int.TryParse(lineSpan, NumberStyles.None, CultureInfo.InvariantCulture, out var parsedLine) || parsedLine < 1)
+            return false;
+
+        var parsedCol = 1;
+        if (sepIndex >= 0)
+        {
+            var rest = span[(sepIndex + 1)..].TrimStart(":, \t");
+            if (!rest.IsEmpty &&
+                (!int.TryParse(rest, NumberStyles.None, CultureInfo.InvariantCulture, out parsedCol) || parsedCol < 1))
+                return false;
+        }
+
+        line = Math.Clamp(parsedLine, 1, Math.Max(1, maxLine));
+        column = Math.Max(1, parsedCol);
+        return true;
     }
 
     /// <summary>El documento mostrado tiene cambios sin guardar.</summary>
@@ -179,11 +315,15 @@ public partial class MainViewModel : ObservableObject, IDisposable
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(Title))]
-    [NotifyPropertyChangedFor(nameof(HasDocument), nameof(IsViewing))]
+    [NotifyPropertyChangedFor(nameof(HasDocument), nameof(IsViewing), nameof(CanRevealActive))]
     [NotifyPropertyChangedFor(nameof(ShowEmptyState), nameof(ShowNativeViewer), nameof(ShowWebViewer), nameof(ShowEditor))]
     public partial string? FileName { get; set; }
 
+    partial void OnFileNameChanged(string? value) => UpdateCharacterSummary();
+
     public bool HasDocument => FileName is not null;
+
+    public bool CanRevealActive => _active is { IsUntitled: false };
 
     /// <summary>Carpeta del archivo abierto: base para las imágenes con ruta relativa (logo.png, docs/captura.png).</summary>
     public string? DocumentFolder => _active is null || _active.IsUntitled ? null : Path.GetDirectoryName(_active.FullPath);
@@ -422,16 +562,28 @@ public partial class MainViewModel : ObservableObject, IDisposable
         if (node != _active)
         {
             if (!Load(node)) return false;
+            var sameName = string.Equals(FileName, node.Name, StringComparison.Ordinal);
             _active = node;
             UpdateActiveFileWatch(node);
-            FileName = node.Name;
-            IsDirty = node.IsDirty;
-            IsEditing = node.IsEditing;
-            Markdown = node.Content ?? "";
+            _suppressSummaryUpdate = true;
+            try
+            {
+                FileName = node.Name;
+                IsDirty = node.IsDirty;
+                IsEditing = node.IsEditing;
+                Markdown = node.Content ?? "";
+            }
+            finally
+            {
+                _suppressSummaryUpdate = false;
+            }
+            UpdateCharacterSummary();
+            UpdateEditorStatus(new(1, 1, _lastMetrics.Lines, _lastMetrics.Characters, 0, 0));
             Error = null;
             OnPropertyChanged(nameof(ActiveNode));
             OnPropertyChanged(nameof(DocumentFolder));
             OnPropertyChanged(nameof(CanSave));
+            if (sameName) OnPropertyChanged(nameof(CanRevealActive));
             SaveCommand.NotifyCanExecuteChanged();
             Exporter.PrepareForDocument(DocumentFolder, FileName);
         }
@@ -502,6 +654,44 @@ public partial class MainViewModel : ObservableObject, IDisposable
     /// <summary>Devuelve el contenido más reciente del documento activo (sincronizando el editor si está abierto).</summary>
     public string GetActiveContent() =>
         _active is null ? Markdown : SyncAndGetContent(_active);
+
+    /// <summary>Abre (si hace falta) un archivo del explorador y lo pasa a modo edición.</summary>
+    public void OpenAndEdit(FsNode node)
+    {
+        if (node.IsFolder) return;
+        if (Files.Contains(node))
+        {
+            if (!Activate(node)) return;
+        }
+        else if (!Preview(node.FullPath) || _active is null)
+        {
+            return;
+        }
+        else
+        {
+            Keep(_active);
+            SyncSelection();
+        }
+
+        if (_active is not null && (ReferenceEquals(_active, node) || SameNormalizedPath(_active.FullPath, node.FullPath)))
+            IsEditing = true;
+    }
+
+    /// <summary>Devuelve el texto Markdown de un nodo de archivo para copiarlo (desde memoria o disco).</summary>
+    public string? GetNodeContentForCopy(FsNode node)
+    {
+        if (node.IsFolder) return null;
+        if (ReadEditorText?.Invoke(node) is { } editorText) return editorText;
+        if (node.Content is not null) return node.Content;
+        if (node.IsUntitled || !File.Exists(node.FullPath)) return null;
+
+        try { return File.ReadAllText(node.FullPath); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            Error = e.Message;
+            return null;
+        }
+    }
 
     string SyncAndGetContent(FsNode node)
     {
@@ -591,11 +781,21 @@ public partial class MainViewModel : ObservableObject, IDisposable
         _active = null;
         UpdateActiveFileWatch(null);
         WithoutOpening(() => { SelectedFile = null; SelectedFolderItem = null; });
-        FileName = null;
-        IsExportOpen = false;
-        IsEditing = false;
-        IsDirty = false;
-        Markdown = "";
+        _suppressSummaryUpdate = true;
+        try
+        {
+            FileName = null;
+            IsExportOpen = false;
+            IsEditing = false;
+            IsDirty = false;
+            Markdown = "";
+        }
+        finally
+        {
+            _suppressSummaryUpdate = false;
+        }
+        UpdateCharacterSummary();
+        UpdateEditorStatus(new(1, 1, 1, 0, 0, 0));
         OnPropertyChanged(nameof(ActiveNode));
         OnPropertyChanged(nameof(DocumentFolder));
         OnPropertyChanged(nameof(CanSave));
@@ -684,6 +884,8 @@ public partial class MainViewModel : ObservableObject, IDisposable
         if (_active is not null) await SaveAsync(_active);
     }
 
+    public Task<bool> SaveNodeAsync(FsNode node) => SaveAsync(node);
+
     /// <summary>La vista pide dónde guardar un documento nuevo (recibe el nombre sugerido; null si se canceló).</summary>
     public Func<string, Task<string?>>? AskSavePath { get; set; }
 
@@ -734,6 +936,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
             IsDirty = false;
             OnPropertyChanged(nameof(DocumentFolder));
             OnPropertyChanged(nameof(CanSave));
+            OnPropertyChanged(nameof(CanRevealActive));
             SaveCommand.NotifyCanExecuteChanged();
             Exporter.PrepareForDocument(DocumentFolder, FileName);
         }

@@ -84,7 +84,7 @@ internal sealed class ActiveFileWatcher : IDisposable
                 };
                 watcher.Changed += OnFsEvent;
                 watcher.Created += OnFsEvent;
-                watcher.Renamed += OnRenamedEvent;
+                watcher.Renamed += OnFsEvent;
                 watcher.Error += OnErrorEvent;
                 watcher.EnableRaisingEvents = true;
 
@@ -101,16 +101,6 @@ internal sealed class ActiveFileWatcher : IDisposable
     }
 
     void OnFsEvent(object sender, FileSystemEventArgs e)
-    {
-        lock (_sync)
-        {
-            if (_disposed || _watchedFileName is null || _watchedFullPath is null) return;
-            if (!string.Equals(e.Name, _watchedFileName, PathComparison)) return;
-            ScheduleDebouncedLocked(_watchedFullPath);
-        }
-    }
-
-    void OnRenamedEvent(object sender, RenamedEventArgs e)
     {
         lock (_sync)
         {
@@ -138,10 +128,11 @@ internal sealed class ActiveFileWatcher : IDisposable
 
     async Task DebounceAndNotifyAsync(string targetPath, TimeSpan delay, CancellationTokenSource cts)
     {
+        var token = cts.Token;
         try
         {
             if (delay > TimeSpan.Zero)
-                await Task.Delay(delay, cts.Token).ConfigureAwait(false);
+                await Task.Delay(delay, token).ConfigureAwait(false);
         }
         catch (OperationCanceledException)
         {
@@ -152,7 +143,8 @@ internal sealed class ActiveFileWatcher : IDisposable
         lock (_sync)
         {
             shouldNotify = !_disposed
-                && !cts.IsCancellationRequested
+                && ReferenceEquals(_debounceCts, cts)
+                && !token.IsCancellationRequested
                 && string.Equals(_watchedFullPath, targetPath, PathComparison);
         }
 
@@ -176,7 +168,7 @@ internal sealed class ActiveFileWatcher : IDisposable
         {
             _watcher.Changed -= OnFsEvent;
             _watcher.Created -= OnFsEvent;
-            _watcher.Renamed -= OnRenamedEvent;
+            _watcher.Renamed -= OnFsEvent;
             _watcher.Error -= OnErrorEvent;
             try
             {

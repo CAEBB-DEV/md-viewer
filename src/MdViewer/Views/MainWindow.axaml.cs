@@ -25,6 +25,8 @@ namespace MdViewer.Views;
 public partial class MainWindow : Window
 {
     const double NarrowWidth = 760;
+    static readonly KeyGesture OpenFileGesture = new(Key.O, KeyModifiers.Control);
+    static readonly KeyGesture NewFileGesture = new(Key.N, KeyModifiers.Control);
 
     bool? _narrow;
     bool _closeConfirmed;
@@ -57,12 +59,12 @@ public partial class MainWindow : Window
         // Ctrl+O / Ctrl+N / Ctrl+I: atajos de abrir, crear y convertir
         KeyBindings.Add(new KeyBinding
         {
-            Gesture = new KeyGesture(Key.O, KeyModifiers.Control),
+            Gesture = OpenFileGesture,
             Command = new RelayCommand(() => AddFile(null, new RoutedEventArgs())),
         });
         KeyBindings.Add(new KeyBinding
         {
-            Gesture = new KeyGesture(Key.N, KeyModifiers.Control),
+            Gesture = NewFileGesture,
             Command = new RelayCommand(() => CreateFile(null, new RoutedEventArgs())),
         });
         KeyBindings.Add(new KeyBinding
@@ -81,10 +83,23 @@ public partial class MainWindow : Window
                 if (Vm.HasDocument && !Vm.Exporter.IsExporting) Vm.IsExportOpen = !Vm.IsExportOpen;
             }),
         });
+        KeyBindings.Add(new KeyBinding
+        {
+            Gesture = new KeyGesture(Key.G, KeyModifiers.Control),
+            Command = new RelayCommand(() =>
+            {
+                if (Vm.ShowEditor) OpenGoToLine();
+            }),
+        });
         KeyDown += (_, e) =>
         {
             if (e.Key != Key.Escape) return;
-            if (Vm.IsConverterOpen && !Vm.Converter.IsConverting)
+            if (GoToLineBox.IsVisible)
+            {
+                CloseGoToLine(refocusEditor: true);
+                e.Handled = true;
+            }
+            else if (Vm.IsConverterOpen && !Vm.Converter.IsConverting)
             {
                 Vm.IsConverterOpen = false;
                 e.Handled = true;
@@ -104,6 +119,8 @@ public partial class MainWindow : Window
             tree.AddHandler(TappedEvent, ExplorerTapped);
             tree.AddHandler(DoubleTappedEvent, ExplorerDoubleTapped, handledEventsToo: true); // aunque el TreeViewItem lo marque
         }
+        AttachExplorerContextMenu(FilesTree, isFilesTree: true);
+        AttachExplorerContextMenu(FoldersTree, isFilesTree: false);
 
         Split.PropertyChanged += (_, e) =>
         {
@@ -129,7 +146,15 @@ public partial class MainWindow : Window
     INativeMarkdownHost EnsureNativeViewer()
     {
         if (_nativeViewer is not null) return _nativeViewer;
-        _nativeViewer = new NativeMarkdownHost(() => Clipboard, () => WidthSlider.Value);
+        var actions = new ViewerContextActions(
+            GetClipboard: () => Clipboard,
+            GetWidth: () => WidthSlider.Value,
+            CopyAllMarkdown: CopyActiveMarkdownAsync,
+            EditDocument: () => { if (Vm.HasDocument) Vm.IsEditing = true; },
+            ExportDocument: () => { if (Vm.HasDocument && !Vm.Exporter.IsExporting) Vm.IsExportOpen = true; },
+            CanRevealInExplorer: () => Vm.CanRevealActive,
+            RevealInExplorer: () => RevealPathInExplorer(Vm.ActiveNode?.FullPath));
+        _nativeViewer = new NativeMarkdownHost(actions);
         ViewerHost.Children.Add(_nativeViewer.Control);
         return _nativeViewer;
     }
@@ -146,7 +171,16 @@ public partial class MainWindow : Window
     IMarkdownEditorHost EnsureEditor()
     {
         if (_editor is not null) return _editor;
-        _editor = new MarkdownEditorHost(IsDark);
+        var actions = new EditorContextActions(
+            OnStatusChanged: status => Vm.UpdateEditorStatus(status),
+            CopyAllMarkdown: CopyActiveMarkdownAsync,
+            OpenGoToLine: OpenGoToLine,
+            ExitEditMode: () => { if (Vm.HasDocument) Vm.IsEditing = false; },
+            CanSave: () => Vm.CanSave,
+            SaveDocument: () => { if (Vm.SaveCommand.CanExecute(null)) Vm.SaveCommand.Execute(null); },
+            CanRevealInExplorer: () => Vm.CanRevealActive,
+            RevealInExplorer: () => RevealPathInExplorer(Vm.ActiveNode?.FullPath));
+        _editor = new MarkdownEditorHost(IsDark, actions);
         EditorHost.Children.Add(_editor.Control);
         return _editor;
     }
@@ -238,12 +272,19 @@ public partial class MainWindow : Window
             editor.ShowNode(vm.ActiveNode, vm.MarkNodeDirty);
             editor.IsVisible = true;
         }
-        else if (_editor is not null)
+        else
         {
-            _editor.IsVisible = false;
-            if (vm.ActiveNode is null)
+            if (GoToLineBox.IsVisible)
             {
-                _editor.ShowNode(null, vm.MarkNodeDirty);
+                CloseGoToLine(refocusEditor: false);
+            }
+            if (_editor is not null)
+            {
+                _editor.IsVisible = false;
+                if (vm.ActiveNode is null)
+                {
+                    _editor.ShowNode(null, vm.MarkNodeDirty);
+                }
             }
         }
     }
@@ -263,9 +304,10 @@ public partial class MainWindow : Window
             var dark = IsDark;
             var width = Math.Round(WidthSlider.Value / 2) * 2;
             var canSave = vm.CanSave;
+            var canReveal = vm.CanRevealActive;
             try
             {
-                var uri = await Task.Run(() => MarkdownHtml.WritePage(markdown, folder, dark, width, canSave));
+                var uri = await Task.Run(() => MarkdownHtml.WritePage(markdown, folder, dark, width, canSave, canReveal));
                 if (version != _webRenderVersion) return;
                 if (!vm.ShowWebViewer || (Split.DisplayMode == SplitViewDisplayMode.Overlay && Split.IsPaneOpen)) return;
 
@@ -286,7 +328,11 @@ public partial class MainWindow : Window
         if (_webViewer is not null)
         {
             _webViewer.IsVisible = show;
-            if (show) _webViewer.SetCanSave(vm.CanSave);
+            if (show)
+            {
+                _webViewer.SetCanSave(vm.CanSave);
+                _webViewer.SetCanReveal(vm.CanRevealActive);
+            }
         }
     }
 
@@ -305,6 +351,15 @@ public partial class MainWindow : Window
                     break;
                 case "close":
                     if (Vm.CloseViewCommand.CanExecute(null)) Vm.CloseViewCommand.Execute(null);
+                    break;
+                case "copy-md":
+                    await CopyActiveMarkdownAsync();
+                    break;
+                case "export":
+                    if (Vm.HasDocument && !Vm.Exporter.IsExporting) Vm.IsExportOpen = true;
+                    break;
+                case "reveal":
+                    RevealPathInExplorer(Vm.ActiveNode?.FullPath);
                     break;
             }
             return;
@@ -396,11 +451,158 @@ public partial class MainWindow : Window
 
     async void ShowAbout(object? sender, RoutedEventArgs e) => await new AboutWindow().ShowDialog(this);
 
-    async void CopyMarkdownClick(object? sender, RoutedEventArgs e)
+    Task CopyActiveMarkdownAsync() => CopyTextAsync(Vm.GetActiveContent());
+
+    async Task CopyNodeMarkdownAsync(FsNode node)
     {
-        var content = Vm.GetActiveContent();
-        if (Clipboard is null || string.IsNullOrEmpty(content)) return;
-        await Clipboard.SetTextAsync(content);
+        if (Vm.GetNodeContentForCopy(node) is { } text)
+            await CopyTextAsync(text);
+    }
+
+    async Task CopyTextAsync(string? text)
+    {
+        if (Clipboard is null || string.IsNullOrEmpty(text)) return;
+        await Clipboard.SetTextAsync(text);
+    }
+
+    void RevealPathInExplorer(string? path)
+    {
+        if (!FileSystemHelper.RevealInFileManager(path))
+            Vm.Error = "No se pudo abrir la ubicación en el explorador de archivos.";
+    }
+
+    void AttachExplorerContextMenu(TreeView tree, bool isFilesTree)
+    {
+        FsNode? contextNode = null;
+        tree.AddHandler(Control.ContextRequestedEvent, (_, e) =>
+        {
+            contextNode = (e.Source as Visual)?.FindAncestorOfType<TreeViewItem>(includeSelf: true)?.DataContext as FsNode;
+        }, RoutingStrategies.Tunnel);
+
+        var menu = new ContextMenu();
+        menu.Opening += (_, _) => PopulateExplorerContextMenu(menu, contextNode, isFilesTree);
+        menu.Closing += (_, _) => contextNode = null;
+        tree.ContextMenu = menu;
+    }
+
+    void PopulateExplorerContextMenu(ContextMenu menu, FsNode? node, bool isFilesTree)
+    {
+        menu.Items.Clear();
+
+        static MenuItem MakeItem(string header, Action onClick, KeyGesture? gesture = null, bool enabled = true)
+        {
+            var item = new MenuItem { Header = header, InputGesture = gesture, IsEnabled = enabled };
+            item.Click += (_, _) => onClick();
+            return item;
+        }
+
+        if (node is null)
+        {
+            if (isFilesTree)
+            {
+                menu.Items.Add(MakeItem("Nuevo archivo", () => CreateFile(null, new RoutedEventArgs()), NewFileGesture));
+                menu.Items.Add(MakeItem("Abrir archivos...", () => AddFile(null, new RoutedEventArgs()), OpenFileGesture));
+            }
+            else
+            {
+                menu.Items.Add(MakeItem("Agregar carpeta...", () => AddFolder(null, new RoutedEventArgs())));
+            }
+            return;
+        }
+
+        if (node.IsFolder)
+        {
+            menu.Items.Add(MakeItem(node.IsExpanded ? "Contraer" : "Expandir", () => node.IsExpanded = !node.IsExpanded));
+            menu.Items.Add(new Separator());
+            menu.Items.Add(MakeItem("Mostrar en el explorador de archivos", () => RevealPathInExplorer(node.FullPath)));
+            menu.Items.Add(MakeItem("Copiar ruta", () => _ = CopyTextAsync(node.FullPath)));
+            if (node.IsRoot)
+            {
+                menu.Items.Add(new Separator());
+                menu.Items.Add(MakeItem("Quitar carpeta", () => Vm.CloseItemCommand.Execute(node)));
+            }
+            return;
+        }
+
+        var inOpenFiles = isFilesTree || Vm.Files.Contains(node);
+        menu.Items.Add(MakeItem(
+            inOpenFiles ? "Abrir" : "Mantener en Archivos",
+            () =>
+            {
+                if (inOpenFiles) Vm.SelectedFile = node;
+                else Vm.KeepOpen(node);
+            }));
+        menu.Items.Add(MakeItem("Editar", () => Vm.OpenAndEdit(node)));
+        menu.Items.Add(new Separator());
+        menu.Items.Add(MakeItem("Mostrar en el explorador de archivos", () => RevealPathInExplorer(node.FullPath), enabled: !node.IsUntitled));
+        menu.Items.Add(MakeItem("Copiar ruta", () => _ = CopyTextAsync(node.FullPath), enabled: !node.IsUntitled));
+        menu.Items.Add(MakeItem("Copiar contenido Markdown", () => _ = CopyNodeMarkdownAsync(node)));
+
+        if (node.IsDirty || node.IsUntitled || node.IsRoot)
+        {
+            menu.Items.Add(new Separator());
+            if (node.IsDirty || node.IsUntitled)
+                menu.Items.Add(MakeItem("Guardar", () => _ = Vm.SaveNodeAsync(node)));
+            if (node.IsRoot)
+                menu.Items.Add(MakeItem("Cerrar", () => Vm.CloseItemCommand.Execute(node)));
+        }
+    }
+
+    void OpenGoToLineClick(object? sender, RoutedEventArgs e)
+    {
+        if (GoToLineBox.IsVisible) CloseGoToLine(refocusEditor: true);
+        else OpenGoToLine();
+    }
+
+    void OpenGoToLine()
+    {
+        if (!Vm.ShowEditor) return;
+        GoToLineBox.Text = string.Empty;
+        ToolTip.SetTip(GoToLineBox, $"Escribe una línea entre 1 y {Vm.EditorStatus.LineCount:N0} (ej. 42 o 42:10) y presiona Enter");
+        GoToLineBox.IsVisible = true;
+        Dispatcher.UIThread.Post(() =>
+        {
+            GoToLineBox.Focus();
+            GoToLineBox.SelectAll();
+        }, DispatcherPriority.Input);
+    }
+
+    void CloseGoToLine(bool refocusEditor)
+    {
+        if (!GoToLineBox.IsVisible) return;
+        GoToLineBox.IsVisible = false;
+        GoToLineBox.Text = string.Empty;
+        if (refocusEditor && Vm.ShowEditor)
+            _editor?.Focus();
+    }
+
+    void GoToLineBoxKeyDown(object? sender, KeyEventArgs e)
+    {
+        if (e.Key == Key.Enter)
+        {
+            e.Handled = true;
+            if (MainViewModel.TryParseGoToLine(GoToLineBox.Text, Vm.EditorStatus.LineCount, out var line, out var col))
+            {
+                CloseGoToLine(refocusEditor: false);
+                _editor?.GoToLine(line, col);
+            }
+            else
+            {
+                Vm.Error = $"Ingresa una línea entre 1 y {Vm.EditorStatus.LineCount:N0} (ej. 42 o 42:10).";
+                GoToLineBox.SelectAll();
+            }
+        }
+        else if (e.Key == Key.Escape)
+        {
+            e.Handled = true;
+            CloseGoToLine(refocusEditor: true);
+        }
+    }
+
+    void GoToLineBoxLostFocus(object? sender, FocusChangedEventArgs e)
+    {
+        if (GoToLineStatusButton.IsPointerOver) return;
+        CloseGoToLine(refocusEditor: false);
     }
 
     void MainDragOver(object? sender, DragEventArgs e)
@@ -702,11 +904,18 @@ public partial class MainWindow : Window
             case nameof(MainViewModel.CanSave):
                 if (_webViewer?.IsVisible == true) _webViewer.SetCanSave(Vm.CanSave);
                 break;
+            case nameof(MainViewModel.CanRevealActive):
+                if (_webViewer?.IsVisible == true) _webViewer.SetCanReveal(Vm.CanRevealActive);
+                break;
+            case nameof(MainViewModel.ActiveNode):
+                if (GoToLineBox.IsVisible)
+                    CloseGoToLine(refocusEditor: false);
+                ScheduleContentUpdate();
+                break;
             case nameof(MainViewModel.ShowNativeViewer):
             case nameof(MainViewModel.NativeMarkdown):
             case nameof(MainViewModel.DocumentFolder):
             case nameof(MainViewModel.ShowEditor):
-            case nameof(MainViewModel.ActiveNode):
             case nameof(MainViewModel.ShowWebViewer):
             case nameof(MainViewModel.Markdown):
                 ScheduleContentUpdate();

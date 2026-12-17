@@ -448,6 +448,111 @@ public sealed class ViewModelIntegrationTests
         Assert.Null(vm.Error);
     }
 
+    [Fact]
+    public void MainViewModel_DocumentMetrics_ComputesCharactersWordsAndLines()
+    {
+        Assert.Equal((0, 0, 1), MainViewModel.ComputeDocumentMetrics(string.Empty));
+        Assert.Equal((4, 1, 1), MainViewModel.ComputeDocumentMetrics("Hola"));
+        Assert.Equal((22, 4, 3), MainViewModel.ComputeDocumentMetrics("Hola mundo\n\nTercera l."));
+
+        using var vm = new MainViewModel();
+        Assert.Equal(string.Empty, vm.CharacterSummary);
+
+        vm.OpenGeneratedDocument("metricas.md", "Uno dos\nTres");
+        Assert.Contains("caracteres", vm.CharacterSummary);
+        Assert.Contains("3 palabras", vm.CharacterSummary);
+        Assert.Contains("2 líneas", vm.CharacterSummary);
+        Assert.DoesNotContain("tokens", vm.CharacterSummary);
+    }
+
+    [Fact]
+    public void MainViewModel_EditorStatus_FormatsCountsSelectionAndPosition()
+    {
+        using var vm = new MainViewModel();
+        var changed = new System.Collections.Generic.List<string>();
+        vm.PropertyChanged += (_, e) =>
+        {
+            if (e.PropertyName is not null) changed.Add(e.PropertyName);
+        };
+
+        vm.UpdateEditorStatus(new EditorStatus(Line: 12, Column: 5, LineCount: 40, CharacterCount: 850, SelectedCharacters: 0, SelectedLines: 0));
+        Assert.Equal("Ln 12, Col 5", vm.EditorPositionSummary);
+        Assert.Equal("850 caracteres · 40 líneas", vm.EditorStatsSummary);
+        Assert.Contains(nameof(MainViewModel.EditorPositionSummary), changed);
+        Assert.Contains(nameof(MainViewModel.EditorStatsSummary), changed);
+
+        // Mover solo el cursor no vuelve a formatear ni notificar EditorStatsSummary
+        changed.Clear();
+        vm.UpdateEditorStatus(new EditorStatus(Line: 13, Column: 2, LineCount: 40, CharacterCount: 850, SelectedCharacters: 0, SelectedLines: 0));
+        Assert.Equal("Ln 13, Col 2", vm.EditorPositionSummary);
+        Assert.DoesNotContain(nameof(MainViewModel.EditorStatsSummary), changed);
+
+        // Selección de una sola línea
+        vm.UpdateEditorStatus(new EditorStatus(Line: 13, Column: 9, LineCount: 40, CharacterCount: 850, SelectedCharacters: 7, SelectedLines: 1));
+        Assert.Equal("850 caracteres · 40 líneas · 7 seleccionados", vm.EditorStatsSummary);
+
+        // Selección multilínea
+        vm.UpdateEditorStatus(new EditorStatus(Line: 16, Column: 3, LineCount: 40, CharacterCount: 850, SelectedCharacters: 42, SelectedLines: 4));
+        Assert.Equal("850 caracteres · 40 líneas · 42 seleccionados (4 líneas)", vm.EditorStatsSummary);
+
+        // Estado idéntico no dispara eventos
+        changed.Clear();
+        vm.UpdateEditorStatus(new EditorStatus(Line: 16, Column: 3, LineCount: 40, CharacterCount: 850, SelectedCharacters: 42, SelectedLines: 4));
+        Assert.Empty(changed);
+    }
+
+    [Fact]
+    public void MainViewModel_TryParseGoToLine_ParsesFormatsAndClamps()
+    {
+        Assert.True(MainViewModel.TryParseGoToLine("42", 100, out var line, out var col));
+        Assert.Equal((42, 1), (line, col));
+
+        Assert.True(MainViewModel.TryParseGoToLine(":15", 100, out line, out col));
+        Assert.Equal((15, 1), (line, col));
+
+        Assert.True(MainViewModel.TryParseGoToLine("10:8", 100, out line, out col));
+        Assert.Equal((10, 8), (line, col));
+
+        Assert.True(MainViewModel.TryParseGoToLine("10, 8", 100, out line, out col));
+        Assert.Equal((10, 8), (line, col));
+
+        Assert.True(MainViewModel.TryParseGoToLine("10 12", 100, out line, out col));
+        Assert.Equal((10, 12), (line, col));
+
+        Assert.True(MainViewModel.TryParseGoToLine("999:4", 50, out line, out col));
+        Assert.Equal((50, 4), (line, col));
+
+        Assert.False(MainViewModel.TryParseGoToLine("", 50, out _, out _));
+        Assert.False(MainViewModel.TryParseGoToLine("0", 50, out _, out _));
+        Assert.False(MainViewModel.TryParseGoToLine("-3", 50, out _, out _));
+        Assert.False(MainViewModel.TryParseGoToLine("abc", 50, out _, out _));
+        Assert.False(MainViewModel.TryParseGoToLine("10:0", 50, out _, out _));
+    }
+
+    [Fact]
+    public void MainViewModel_ExplorerHelpers_OpenAndEditAndGetNodeContentForCopy()
+    {
+        using var tmp = new TempDir();
+        var file = tmp.FilePath("nota.md");
+        File.WriteAllText(file, "# Contenido en disco");
+
+        using var vm = new MainViewModel();
+        var folderNode = new FsNode("carpeta", tmp.Path, isFolder: true);
+        var fileNode = FsNode.FromKnownType(file, isFolder: false);
+
+        Assert.Null(vm.GetNodeContentForCopy(folderNode));
+        Assert.Equal("# Contenido en disco", vm.GetNodeContentForCopy(fileNode));
+        Assert.False(vm.CanRevealActive);
+
+        vm.OpenAndEdit(fileNode);
+        Assert.True(vm.ShowEditor);
+        Assert.True(vm.CanRevealActive);
+        Assert.Contains(vm.Files, f => f.FullPath == file);
+
+        vm.ReadEditorText = n => n == vm.ActiveNode ? "# Editado en buffer" : null;
+        Assert.Equal("# Editado en buffer", vm.GetNodeContentForCopy(vm.ActiveNode!));
+    }
+
     static async Task WaitUntilAsync(Func<bool> condition, int timeoutMs = 2000)
     {
         var sw = Stopwatch.StartNew();

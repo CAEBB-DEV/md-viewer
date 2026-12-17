@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Runtime.CompilerServices;
+using System.Threading.Tasks;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
@@ -20,6 +21,15 @@ using Markdown.Avalonia;
 using Markdown.Avalonia.SyntaxHigh.StyleCollections;
 
 namespace MdViewer.Views;
+
+internal sealed record ViewerContextActions(
+    Func<IClipboard?> GetClipboard,
+    Func<double> GetWidth,
+    Func<Task> CopyAllMarkdown,
+    Action EditDocument,
+    Action ExportDocument,
+    Func<bool> CanRevealInExplorer,
+    Action RevealInExplorer);
 
 internal interface INativeMarkdownHost
 {
@@ -49,6 +59,7 @@ internal sealed class NativeMarkdownHost : INativeMarkdownHost
         public ScrollViewer? ScrollViewer { get; set; }
         public WeakReference<object>? DocumentKey { get; set; }
         public Vector? PendingScrollOffset { get; set; }
+        public bool SuppressNextMarkdownEvent { get; set; }
         public HashSet<Button> CopyButtons { get; } = [];
         public long LastUsedTick { get; set; }
     }
@@ -97,7 +108,7 @@ internal sealed class NativeMarkdownHost : INativeMarkdownHost
             if (border.FindAncestorOfType<MarkdownScrollViewer>() is { } viewer &&
                 Owners.TryGetValue(viewer, out var slot))
             {
-                AttachPlainCodeBlockCopyButton(border, slot.Host._getClipboard);
+                AttachPlainCodeBlockCopyButton(border, slot.Host._actions.GetClipboard);
             }
         });
     }
@@ -138,8 +149,7 @@ internal sealed class NativeMarkdownHost : INativeMarkdownHost
 
     readonly Panel _container = new() { IsVisible = false };
     readonly List<ViewerSlot> _slots = new(MaxCachedViewers);
-    readonly Func<IClipboard?> _getClipboard;
-    readonly Func<double> _getWidth;
+    readonly ViewerContextActions _actions;
     ViewerSlot? _activeSlot;
     long _usageTick;
     bool _multiClick;
@@ -152,10 +162,9 @@ internal sealed class NativeMarkdownHost : INativeMarkdownHost
         set => _container.IsVisible = value;
     }
 
-    public NativeMarkdownHost(Func<IClipboard?> getClipboard, Func<double> getWidth)
+    public NativeMarkdownHost(ViewerContextActions actions)
     {
-        _getClipboard = getClipboard;
-        _getWidth = getWidth;
+        _actions = actions;
 
         AvaloniaEditThemeLoader.EnsureLoaded();
         // Crea un primer visor en blanco para precalentar estilos y plantilla en la inicialización
@@ -186,20 +195,21 @@ internal sealed class NativeMarkdownHost : INativeMarkdownHost
         var slot = new ViewerSlot(this, viewer);
         Owners.AddOrUpdate(viewer, slot);
 
-        viewer.AddHandler(InputElement.KeyDownEvent, (_, e) => CopyViewerSelection(viewer, e), RoutingStrategies.Tunnel);
+        viewer.AddHandler(InputElement.KeyDownEvent, (_, e) => OnViewerKeyDown(viewer, e), RoutingStrategies.Tunnel);
         viewer.AddHandler(InputElement.PointerPressedEvent, (_, e) => SelectWordOrParagraph(viewer, e), RoutingStrategies.Tunnel);
         viewer.AddHandler(InputElement.PointerReleasedEvent, KeepMultiClickSelection, RoutingStrategies.Tunnel);
         viewer.AddHandler(ScrollViewer.ScrollChangedEvent, (_, e) => OnViewerScrollChanged(slot, e));
+        viewer.ContextMenu = CreateViewerContextMenu(viewer);
         viewer.SizeChanged += (_, _) => UpdateSlotCopyButtonPositions(slot);
         viewer.PropertyChanged += (_, e) =>
         {
-            if (e.Property.Name == nameof(MarkdownScrollViewer.Markdown))
+            if (e.Property.Name == nameof(MarkdownScrollViewer.Markdown) && !slot.SuppressNextMarkdownEvent)
             {
                 slot.DocumentPanel = null;
                 slot.AppliedWidth = 0;
                 Dispatcher.UIThread.Post(() =>
                 {
-                    ApplyWidthToSlot(slot, _getWidth());
+                    ApplyWidthToSlot(slot, _actions.GetWidth());
                     if (slot.PendingScrollOffset is { } savedOffset)
                     {
                         slot.PendingScrollOffset = null;
@@ -221,7 +231,7 @@ internal sealed class NativeMarkdownHost : INativeMarkdownHost
 
     public void SetContent(string markdown, string? assetPathRoot, object? documentKey = null)
     {
-        var targetWidth = _getWidth();
+        var targetWidth = _actions.GetWidth();
 
         if (_activeSlot is { } current && SameDocument(current, markdown, assetPathRoot))
         {
@@ -270,19 +280,20 @@ internal sealed class NativeMarkdownHost : INativeMarkdownHost
 
         SwitchActiveSlot(target);
 
-        // Si cambia AssetPathRoot en un visor reutilizado, limpia primero Markdown para evitar un re-render del texto anterior
+        // Si cambia AssetPathRoot en un visor reutilizado, limpia primero Markdown sin encolar doble layout
         if (!string.Equals(target.Viewer.AssetPathRoot, assetPathRoot, StringComparison.Ordinal))
         {
             if (!string.IsNullOrEmpty(target.Viewer.Markdown))
             {
+                target.SuppressNextMarkdownEvent = true;
                 target.Viewer.Markdown = string.Empty;
+                target.SuppressNextMarkdownEvent = false;
             }
             target.Viewer.AssetPathRoot = assetPathRoot;
         }
 
         target.DocumentPanel = null;
         target.AppliedWidth = 0;
-        target.ScrollViewer = null;
         target.PendingScrollOffset = preservedOffset;
         target.DocumentKey = documentKey is not null ? new WeakReference<object>(documentKey) : null;
         target.CopyButtons.Clear();
@@ -546,24 +557,144 @@ internal sealed class NativeMarkdownHost : INativeMarkdownHost
         e.Handled = true;
     }
 
+    ContextMenu CreateViewerContextMenu(MarkdownScrollViewer viewer)
+    {
+        var copyItem = new MenuItem
+        {
+            Header = "Copiar",
+            InputGesture = new KeyGesture(Key.C, KeyModifiers.Control),
+        };
+        copyItem.Click += (_, _) => TryCopySelectedText(viewer);
+
+        var selectAllItem = new MenuItem
+        {
+            Header = "Seleccionar todo",
+            InputGesture = new KeyGesture(Key.A, KeyModifiers.Control),
+        };
+        selectAllItem.Click += (_, _) => SelectAllText(viewer);
+
+        var copyAllMdItem = new MenuItem { Header = "Copiar contenido Markdown" };
+        copyAllMdItem.Click += (_, _) => _ = _actions.CopyAllMarkdown();
+
+        var editItem = new MenuItem { Header = "Editar documento" };
+        editItem.Click += (_, _) => _actions.EditDocument();
+
+        var exportItem = new MenuItem { Header = "Exportar..." };
+        exportItem.Click += (_, _) => _actions.ExportDocument();
+
+        var revealItem = new MenuItem { Header = "Mostrar en el explorador de archivos" };
+        revealItem.Click += (_, _) => _actions.RevealInExplorer();
+
+        var menu = new ContextMenu
+        {
+            Items =
+            {
+                copyItem,
+                selectAllItem,
+                copyAllMdItem,
+                new Separator(),
+                editItem,
+                exportItem,
+                revealItem,
+            },
+        };
+        menu.Opening += (_, _) =>
+        {
+            copyItem.IsEnabled = HasSelectedText(viewer);
+            revealItem.IsEnabled = _actions.CanRevealInExplorer();
+        };
+        return menu;
+    }
+
     static bool IsWordChar(char c) => char.IsLetterOrDigit(c) || c == '_';
 
-    async void CopyViewerSelection(MarkdownScrollViewer viewer, KeyEventArgs e)
+    static bool HasSelectedText(MarkdownScrollViewer viewer)
     {
-        if (e.Key != Key.C || !e.KeyModifiers.HasFlag(KeyModifiers.Control)) return;
-        var clipboard = _getClipboard();
-        if (clipboard is null) return;
-
-        var parts = new List<string>();
         foreach (var element in viewer.GetVisualDescendants())
         {
             if (element is CTextBlock { Selection: { } sel } block && sel.To > sel.From && !block.Classes.Contains("ListMarker"))
-                parts.Add(block.Text[sel.From..Math.Min(sel.To, block.Text.Length)]);
-            else if (element is AvaloniaEdit.TextEditor { SelectionLength: > 0 } code)
-                parts.Add(code.SelectedText);
+                return true;
+            if (element is AvaloniaEdit.TextEditor { SelectionLength: > 0 })
+                return true;
         }
-        if (parts.Count == 0) return;
-        e.Handled = true;
-        await clipboard.SetTextAsync(string.Join(Environment.NewLine, parts));
+        return false;
+    }
+
+    static string GetSelectedText(MarkdownScrollViewer viewer)
+    {
+        string? first = null;
+        List<string>? parts = null;
+        foreach (var element in viewer.GetVisualDescendants())
+        {
+            string? fragment = null;
+            if (element is CTextBlock { Selection: { } sel } block && sel.To > sel.From && !block.Classes.Contains("ListMarker"))
+                fragment = block.Text[sel.From..Math.Min(sel.To, block.Text.Length)];
+            else if (element is AvaloniaEdit.TextEditor { SelectionLength: > 0 } code)
+                fragment = code.SelectedText;
+
+            if (fragment is null) continue;
+            if (first is null)
+            {
+                first = fragment;
+            }
+            else
+            {
+                parts ??= [first];
+                parts.Add(fragment);
+            }
+        }
+
+        return parts is not null ? string.Join(Environment.NewLine, parts) : first ?? string.Empty;
+    }
+
+    static void SelectAllText(MarkdownScrollViewer viewer)
+    {
+        foreach (var element in viewer.GetVisualDescendants())
+        {
+            if (element is CTextBlock block && !block.Classes.Contains("ListMarker"))
+            {
+                var text = block.Text;
+                if (string.IsNullOrEmpty(text)) continue;
+                try
+                {
+                    block.Select(0, text.Length);
+                }
+                catch (ArgumentOutOfRangeException)
+                {
+                    if (text.Length > 1) block.Select(0, text.Length - 1);
+                }
+            }
+            else if (element is AvaloniaEdit.TextEditor code)
+            {
+                code.SelectAll();
+            }
+        }
+    }
+
+    bool TryCopySelectedText(MarkdownScrollViewer viewer)
+    {
+        var selected = GetSelectedText(viewer);
+        if (selected.Length == 0) return false;
+
+        var clipboard = _actions.GetClipboard();
+        if (clipboard is null) return false;
+
+        _ = clipboard.SetTextAsync(selected);
+        return true;
+    }
+
+    void OnViewerKeyDown(MarkdownScrollViewer viewer, KeyEventArgs e)
+    {
+        if (!e.KeyModifiers.HasFlag(KeyModifiers.Control)) return;
+
+        if (e.Key == Key.A)
+        {
+            SelectAllText(viewer);
+            e.Handled = true;
+        }
+        else if (e.Key == Key.C && TryCopySelectedText(viewer))
+        {
+            e.Handled = true;
+        }
     }
 }

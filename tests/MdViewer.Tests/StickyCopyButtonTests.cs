@@ -71,10 +71,16 @@ public sealed class StickyCopyButtonTests
         Assert.Contains("wrap.className = 'code-block'", html, StringComparison.Ordinal);
         Assert.Contains("doc-actions", html, StringComparison.Ordinal);
         Assert.Contains("mdviewer://edit", html, StringComparison.Ordinal);
+        Assert.Contains("mdviewer://copy-md", html, StringComparison.Ordinal);
+        Assert.Contains("mdviewer://export", html, StringComparison.Ordinal);
+        Assert.Contains("mdviewer://reveal", html, StringComparison.Ordinal);
+        Assert.Contains("data-can-reveal=\"false\"", html, StringComparison.Ordinal);
+        Assert.Contains(".ctx-menu", html, StringComparison.Ordinal);
         Assert.Contains("id=\"btn-save\" href=\"mdviewer://save\" title=\"Guardar (Ctrl+S)\" aria-label=\"Guardar\" class=\"hidden\"", html, StringComparison.Ordinal);
 
-        var htmlWithSave = MarkdownHtml.ToHtml("<p>Hola</p>", css, "", dark: false, maxWidth: 980, canSave: true);
+        var htmlWithSave = MarkdownHtml.ToHtml("<p>Hola</p>", css, "", dark: false, maxWidth: 980, canSave: true, canReveal: true);
         Assert.Contains("id=\"btn-save\" href=\"mdviewer://save\" title=\"Guardar (Ctrl+S)\" aria-label=\"Guardar\">", htmlWithSave, StringComparison.Ordinal);
+        Assert.Contains("data-can-reveal=\"true\"", htmlWithSave, StringComparison.Ordinal);
     }
 
     [Fact]

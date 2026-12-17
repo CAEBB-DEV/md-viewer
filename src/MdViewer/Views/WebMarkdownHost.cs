@@ -16,6 +16,7 @@ internal interface IWebMarkdownHost
     void SetTheme(bool isDark);
     void SetWidth(double width);
     void SetCanSave(bool canSave);
+    void SetCanReveal(bool canReveal);
     Task ScrollToAnchorAsync(string fragment);
 }
 
@@ -79,6 +80,9 @@ internal sealed class WebMarkdownHost : IWebMarkdownHost
 
     public void SetCanSave(bool canSave) =>
         _ = _web.InvokeScript($"setCanSave({(canSave ? "true" : "false")})");
+
+    public void SetCanReveal(bool canReveal) =>
+        _ = _web.InvokeScript($"setCanReveal({(canReveal ? "true" : "false")})");
 
     public async Task ScrollToAnchorAsync(string fragment)
     {
