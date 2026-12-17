@@ -36,10 +36,11 @@ static class MarkdownHtml
         return reader.ReadToEnd();
     });
 
-    // Tema y ancho se cambian sin recargar (InvokeScript); agrega el botón de copiar a cada bloque de código.
+    // Tema, ancho y visibilidad de Guardar se cambian sin recargar (InvokeScript); agrega botón de copiar a bloques de código.
     const string Script = """
         window.setTheme = dark => document.documentElement.dataset.theme = dark ? 'dark' : 'light';
         window.setWidth = px => document.documentElement.style.setProperty('--max-width', px + 'px');
+        window.setCanSave = canSave => document.getElementById('btn-save')?.classList.toggle('hidden', !canSave);
         const icon = '<svg viewBox="0 0 16 16"><path d="M5.5,1.5H13.5A1,1 0 0 1 14.5,2.5V10.5A1,1 0 0 1 13.5,11.5H5.5A1,1 0 0 1 4.5,10.5V2.5A1,1 0 0 1 5.5,1.5Z M4.5,4.5H2.5A1,1 0 0 0 1.5,5.5V13.5A1,1 0 0 0 2.5,14.5H10.5A1,1 0 0 0 11.5,13.5V11.5"/></svg>';
         for (const pre of document.querySelectorAll('pre')) {
           const wrap = document.createElement('div');
@@ -265,7 +266,7 @@ static class MarkdownHtml
     /// Escribe la página en un archivo temporal y devuelve su dirección. Se abre como archivo (no como texto) para
     /// que el navegador permita cargar las imágenes locales; &lt;base&gt; las resuelve desde la carpeta del documento.
     /// </summary>
-    public static Uri WritePage(string markdown, string? documentFolder, bool dark, double maxWidth)
+    public static Uri WritePage(string markdown, string? documentFolder, bool dark, double maxWidth, bool canSave = false)
     {
         var slot = (Interlocked.Increment(ref _pageSlot) & 1);
         var page = Path.Combine(Path.GetTempPath(), "MdViewer", $"vista-{slot}.html");
@@ -273,14 +274,14 @@ static class MarkdownHtml
         var baseHref = documentFolder is null
             ? ""
             : $"<base href=\"{new Uri(Path.TrimEndingDirectorySeparator(documentFolder) + Path.DirectorySeparatorChar).AbsoluteUri}\">";
-        File.WriteAllText(page, ToHtml(markdown, baseHref, dark, maxWidth));
+        File.WriteAllText(page, ToHtml(markdown, baseHref, dark, maxWidth, canSave));
         return new Uri(page);
     }
 
-    static string ToHtml(string markdown, string baseHref, bool dark, double maxWidth) =>
-        ToHtml(markdown, Css.Value, baseHref, dark, maxWidth);
+    static string ToHtml(string markdown, string baseHref, bool dark, double maxWidth, bool canSave) =>
+        ToHtml(markdown, Css.Value, baseHref, dark, maxWidth, canSave);
 
-    internal static string ToHtml(string markdown, string css, string baseHref, bool dark, double maxWidth) => $$"""
+    internal static string ToHtml(string markdown, string css, string baseHref, bool dark, double maxWidth, bool canSave = false) => $$"""
         <!DOCTYPE html>
         <html data-theme="{{(dark ? "dark" : "light")}}" style="--max-width:{{maxWidth:0}}px">
         <head>
@@ -290,6 +291,11 @@ static class MarkdownHtml
         <style>{{css}}</style>
         </head>
         <body>
+        <div class="doc-actions">
+        <a href="mdviewer://edit" title="Editar" aria-label="Editar"><svg viewBox="0 0 16 16"><path d="M10.5,2.5 L13.5,5.5 L5.5,13.5 L2.5,13.5 L2.5,10.5 Z M8.5,4.5 L11.5,7.5"/></svg></a>
+        <a id="btn-save" href="mdviewer://save" title="Guardar (Ctrl+S)" aria-label="Guardar"{{(canSave ? "" : " class=\"hidden\"")}}><svg viewBox="0 0 16 16"><path d="M2.5,2.5 H11 L13.5,5 V13.5 H2.5 Z M5,2.5 V6 H10 V2.5 M5,13.5 V9.5 H11 V13.5"/></svg></a>
+        <a href="mdviewer://close" title="Cerrar documento" aria-label="Cerrar documento"><svg viewBox="0 0 16 16"><path d="M4,4 L12,12 M12,4 L4,12"/></svg></a>
+        </div>
         {{Renderer.ToHtml(markdown)}}
         <script nonce="{{Nonce}}">{{Script}}</script>
         </body>

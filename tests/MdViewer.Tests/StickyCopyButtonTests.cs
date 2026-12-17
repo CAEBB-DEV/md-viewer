@@ -69,6 +69,12 @@ public sealed class StickyCopyButtonTests
         Assert.Contains(".code-toolbar", html, StringComparison.Ordinal);
         Assert.Contains("position: sticky", html, StringComparison.Ordinal);
         Assert.Contains("wrap.className = 'code-block'", html, StringComparison.Ordinal);
+        Assert.Contains("doc-actions", html, StringComparison.Ordinal);
+        Assert.Contains("mdviewer://edit", html, StringComparison.Ordinal);
+        Assert.Contains("id=\"btn-save\" href=\"mdviewer://save\" title=\"Guardar (Ctrl+S)\" aria-label=\"Guardar\" class=\"hidden\"", html, StringComparison.Ordinal);
+
+        var htmlWithSave = MarkdownHtml.ToHtml("<p>Hola</p>", css, "", dark: false, maxWidth: 980, canSave: true);
+        Assert.Contains("id=\"btn-save\" href=\"mdviewer://save\" title=\"Guardar (Ctrl+S)\" aria-label=\"Guardar\">", htmlWithSave, StringComparison.Ordinal);
     }
 
     [Fact]

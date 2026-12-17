@@ -14,19 +14,19 @@ public static class DocumentExporterService
 {
     public static readonly IReadOnlyList<ExportFormatInfo> Formats =
     [
-        new(ExportFormatId.Pdf, "pdf", "PDF", "Documentos", "Documento PDF vectorial paginado con estilos y tablas.", "Documento PDF"),
-        new(ExportFormatId.Docx, "docx", "DOCX", "Documentos", "Documento Microsoft Word editable con estilos y tablas.", "Documento Word"),
-        new(ExportFormatId.Odt, "odt", "ODT", "Documentos", "Documento de texto OpenDocument (LibreOffice Writer).", "Documento OpenDocument"),
-        new(ExportFormatId.Rtf, "rtf", "RTF", "Documentos", "Texto enriquecido compatible con cualquier procesador.", "Documento RTF"),
-        new(ExportFormatId.Html, "html", "HTML", "Documentos", "Página web autónoma con tema claro u oscuro estilo GitHub.", "Página HTML"),
-        new(ExportFormatId.Pptx, "pptx", "PPTX", "Presentaciones", "Presentación PowerPoint dividida por títulos o separadores.", "Presentación PowerPoint"),
-        new(ExportFormatId.Ppsx, "ppsx", "PPSX", "Presentaciones", "Presentación PowerPoint de reproducción directa.", "Presentación PPSX"),
-        new(ExportFormatId.Odp, "odp", "ODP", "Presentaciones", "Presentación OpenDocument (LibreOffice Impress).", "Presentación OpenDocument"),
-        new(ExportFormatId.Xlsx, "xlsx", "XLSX", "Tablas", "Libro de Excel con una hoja por tabla (o secciones).", "Libro de Excel"),
-        new(ExportFormatId.Ods, "ods", "ODS", "Tablas", "Hoja de cálculo OpenDocument (LibreOffice Calc).", "Hoja OpenDocument"),
-        new(ExportFormatId.Csv, "csv", "CSV", "Tablas", "Valores separados por coma o punto y coma (UTF-8 con BOM).", "Archivo CSV"),
-        new(ExportFormatId.Json, "json", "JSON", "Datos", "Estructura JSON legible con bloques y tablas como objetos.", "Archivo JSON"),
-        new(ExportFormatId.Xml, "xml", "XML", "Datos", "Documento XML estructurado con secciones, listas y tablas.", "Archivo XML"),
+        new(ExportFormatId.Pdf, "pdf", "PDF", "Documento PDF vectorial paginado con estilos y tablas."),
+        new(ExportFormatId.Docx, "docx", "DOCX", "Documento Microsoft Word editable con estilos y tablas."),
+        new(ExportFormatId.Odt, "odt", "ODT", "Documento de texto OpenDocument (LibreOffice Writer)."),
+        new(ExportFormatId.Rtf, "rtf", "RTF", "Texto enriquecido compatible con cualquier procesador."),
+        new(ExportFormatId.Html, "html", "HTML", "Página web autónoma con tema claro u oscuro estilo GitHub."),
+        new(ExportFormatId.Pptx, "pptx", "PPTX", "Presentación PowerPoint dividida por títulos o separadores."),
+        new(ExportFormatId.Ppsx, "ppsx", "PPSX", "Presentación PowerPoint de reproducción directa."),
+        new(ExportFormatId.Odp, "odp", "ODP", "Presentación OpenDocument (LibreOffice Impress)."),
+        new(ExportFormatId.Xlsx, "xlsx", "XLSX", "Libro de Excel con una hoja por tabla (o secciones)."),
+        new(ExportFormatId.Ods, "ods", "ODS", "Hoja de cálculo OpenDocument (LibreOffice Calc)."),
+        new(ExportFormatId.Csv, "csv", "CSV", "Valores separados por coma o punto y coma (UTF-8 con BOM)."),
+        new(ExportFormatId.Json, "json", "JSON", "Estructura JSON legible con bloques y tablas como objetos."),
+        new(ExportFormatId.Xml, "xml", "XML", "Documento XML estructurado con secciones, listas y tablas."),
     ];
 
     public static ExportFormatInfo GetFormatInfo(ExportFormatId id) =>

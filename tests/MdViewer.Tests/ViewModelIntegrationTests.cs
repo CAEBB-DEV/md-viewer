@@ -288,6 +288,49 @@ public sealed class ViewModelIntegrationTests
         Assert.False(vm.IsRightPanelOpen);
     }
 
+    [Fact]
+    public async Task MainViewModel_DocumentActionVisibility_FollowsDocumentAndDirtyLifecycle()
+    {
+        using var tmp = new TempDir();
+        var file = tmp.FilePath("doc.md");
+        File.WriteAllText(file, "# Inicial");
+
+        var vm = new MainViewModel();
+        Assert.False(vm.HasDocument);
+        Assert.False(vm.CanSave);
+
+        // Archivo abierto sin cambios: se ve Editar y Cerrar, pero Guardar permanece oculto
+        vm.OpenFiles([file]);
+        Assert.True(vm.HasDocument);
+        Assert.False(vm.CanSave);
+
+        // Al editar en memoria: Guardar se vuelve visible
+        vm.IsEditing = true;
+        vm.NotifyNodeEdited(vm.ActiveNode!, "# Modificado");
+        Assert.True(vm.CanSave);
+
+        // Al guardar en disco: Guardar vuelve a ocultarse
+        await vm.SaveCommand.ExecuteAsync(null);
+        Assert.False(vm.IsDirty);
+        Assert.False(vm.CanSave);
+        Assert.Equal("# Modificado", File.ReadAllText(file));
+
+        // Documento nuevo sin ruta en disco: Guardar siempre visible aunque aún no tenga cambios
+        vm.NewDocument();
+        Assert.True(vm.HasDocument);
+        Assert.True(vm.CanSave);
+
+        // Al cerrar el nuevo, regresa al archivo abierto vecino (Editar/Cerrar siguen visibles, Guardar oculto)
+        await vm.CloseViewCommand.ExecuteAsync(null);
+        Assert.True(vm.HasDocument);
+        Assert.False(vm.CanSave);
+
+        // Al cerrar el último documento, todas las acciones del documento se ocultan
+        await vm.CloseViewCommand.ExecuteAsync(null);
+        Assert.False(vm.HasDocument);
+        Assert.False(vm.CanSave);
+    }
+
     static void CreateSimpleDocx(string path, string text)
     {
         using var doc = WordprocessingDocument.Create(path, WordprocessingDocumentType.Document);

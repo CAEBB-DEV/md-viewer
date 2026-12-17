@@ -35,6 +35,4 @@ public sealed record ExportFormatInfo(
     ExportFormatId Id,
     string Extension,
     string Label,
-    string Category,
-    string Description,
-    string FilePickerName);
+    string Description);

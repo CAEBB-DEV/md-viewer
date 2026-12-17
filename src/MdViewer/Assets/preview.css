@@ -93,3 +93,13 @@ details > summary { cursor: pointer; }
 .code-block:hover .copy, .code-block .copy:focus-visible { opacity: 1; }
 .code-toolbar .copy:hover { color: var(--fg); }
 .code-toolbar .copy svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.4; stroke-linecap: round; }
+
+/* Botones flotantes dentro del visor web cuando el documento usa HTML */
+.doc-actions { position: fixed; top: 12px; right: 26px; z-index: 20; display: flex; gap: 6px; }
+.doc-actions a { width: 36px; height: 32px; display: inline-flex; align-items: center; justify-content: center;
+                 box-sizing: border-box; border-radius: 6px; background: var(--bg);
+                 border: 1px solid var(--border); color: var(--fg); text-decoration: none; cursor: pointer; }
+.doc-actions a:hover { background: var(--subtle); text-decoration: none; }
+.doc-actions a.hidden { display: none; }
+.doc-actions svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.5;
+                   stroke-linecap: round; stroke-linejoin: round; }

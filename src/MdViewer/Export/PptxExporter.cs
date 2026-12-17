@@ -169,12 +169,12 @@ internal static class PptxExporter
                     break;
 
                 case MdCodeBlock code:
-                    foreach (var line in code.Code.Replace("\r\n", "\n", StringComparison.Ordinal).Split('\n'))
+                    foreach (var line in code.Code.AsSpan().EnumerateLines())
                     {
                         var cPara = new A.Paragraph(new A.ParagraphProperties(new A.NoBullet()));
                         cPara.Append(new A.Run(
                             new A.RunProperties(new A.LatinFont { Typeface = "Consolas" }) { FontSize = 1400 },
-                            new A.Text(line)));
+                            new A.Text(line.ToString())));
                         result.Add(cPara);
                     }
                     break;

@@ -2,7 +2,6 @@ using System;
 using System.Collections.ObjectModel;
 using System.Collections.Generic;
 using System.IO;
-using System.Linq;
 using System.Threading.Tasks;
 using CommunityToolkit.Mvvm.ComponentModel;
 
@@ -43,7 +42,7 @@ public partial class FsNode : ObservableObject
     }
 
     // Filtro multiplataforma: carpetas que no contienen archivos markdown de usuario y saturan el árbol
-    static readonly HashSet<string> ExcludedDirs = new(StringComparer.OrdinalIgnoreCase)
+    internal static readonly HashSet<string> ExcludedDirs = new(StringComparer.OrdinalIgnoreCase)
     {
         ".git", ".svn", ".hg", "node_modules", ".vs", ".idea", ".vscode", "bin", "obj",
         ".cache", ".local", "dist", "build", "$RECYCLE.BIN", "System Volume Information",

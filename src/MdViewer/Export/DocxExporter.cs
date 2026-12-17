@@ -22,7 +22,8 @@ internal static class DocxExporter
         AddNumbering(mainPart);
 
         var body = mainPart.Document.Body!;
-        AppendBlocks(blocks, body, mainPart, indentTwips: 0);
+        var hyperlinks = new Dictionary<string, string>(StringComparer.Ordinal);
+        AppendBlocks(blocks, body, mainPart, hyperlinks, indentTwips: 0);
     }
 
     static void AddStyles(MainDocumentPart mainPart)
@@ -107,7 +108,12 @@ internal static class DocxExporter
             new NumberingInstance(new AbstractNumId { Val = 2 }) { NumberID = 2 });
     }
 
-    static void AppendBlocks(IReadOnlyList<MdBlock> blocks, OpenXmlElement container, MainDocumentPart mainPart, int indentTwips)
+    static void AppendBlocks(
+        IReadOnlyList<MdBlock> blocks,
+        OpenXmlElement container,
+        MainDocumentPart mainPart,
+        Dictionary<string, string> hyperlinks,
+        int indentTwips)
     {
         foreach (var block in blocks)
         {
@@ -115,7 +121,7 @@ internal static class DocxExporter
             {
                 case MdHeading h:
                     var hPara = new Paragraph(new ParagraphProperties(new ParagraphStyleId { Val = $"Heading{h.Level}" }));
-                    AppendInlines(hPara, h.Inlines, mainPart, forceBold: false, forceMuted: false);
+                    AppendInlines(hPara, h.Inlines, mainPart, hyperlinks, forceBold: false, forceMuted: false);
                     container.Append(hPara);
                     break;
 
@@ -123,12 +129,12 @@ internal static class DocxExporter
                     var pProps = new ParagraphProperties(new SpacingBetweenLines { After = "140" });
                     if (indentTwips > 0) pProps.Append(new Indentation { Left = indentTwips.ToString() });
                     var para = new Paragraph(pProps);
-                    AppendInlines(para, p.Inlines, mainPart, forceBold: false, forceMuted: false);
+                    AppendInlines(para, p.Inlines, mainPart, hyperlinks, forceBold: false, forceMuted: false);
                     container.Append(para);
                     break;
 
                 case MdList list:
-                    AppendList(list, container, mainPart, level: 0);
+                    AppendList(list, container, mainPart, hyperlinks, level: 0);
                     break;
 
                 case MdQuote quote:
@@ -137,29 +143,30 @@ internal static class DocxExporter
                         if (qb is MdParagraph qp)
                         {
                             var qPara = new Paragraph(new ParagraphProperties(new ParagraphStyleId { Val = "Quote" }));
-                            AppendInlines(qPara, qp.Inlines, mainPart, forceBold: false, forceMuted: true);
+                            AppendInlines(qPara, qp.Inlines, mainPart, hyperlinks, forceBold: false, forceMuted: true);
                             container.Append(qPara);
                         }
                         else
                         {
-                            AppendBlocks([qb], container, mainPart, indentTwips + 420);
+                            AppendBlocks([qb], container, mainPart, hyperlinks, indentTwips + 420);
                         }
                     }
                     break;
 
                 case MdCodeBlock code:
                     var codePara = new Paragraph(new ParagraphProperties(new ParagraphStyleId { Val = "Code" }));
-                    var lines = code.Code.Replace("\r\n", "\n", StringComparison.Ordinal).Split('\n');
-                    for (var i = 0; i < lines.Length; i++)
+                    var firstLine = true;
+                    foreach (var line in code.Code.AsSpan().EnumerateLines())
                     {
-                        if (i > 0) codePara.Append(new Run(new Break()));
-                        codePara.Append(new Run(new Text(lines[i]) { Space = SpaceProcessingModeValues.Preserve }));
+                        if (!firstLine) codePara.Append(new Run(new Break()));
+                        firstLine = false;
+                        codePara.Append(new Run(new Text(line.ToString()) { Space = SpaceProcessingModeValues.Preserve }));
                     }
                     container.Append(codePara);
                     break;
 
                 case MdTable table:
-                    container.Append(BuildTable(table, mainPart));
+                    container.Append(BuildTable(table, mainPart, hyperlinks));
                     break;
 
                 case MdThematicBreak:
@@ -170,7 +177,12 @@ internal static class DocxExporter
         }
     }
 
-    static void AppendList(MdList list, OpenXmlElement container, MainDocumentPart mainPart, int level)
+    static void AppendList(
+        MdList list,
+        OpenXmlElement container,
+        MainDocumentPart mainPart,
+        Dictionary<string, string> hyperlinks,
+        int level)
     {
         var numId = list.IsOrdered ? 2 : 1;
         var clampedLevel = Math.Clamp(level, 0, 5);
@@ -184,7 +196,7 @@ internal static class DocxExporter
                         new NumberingLevelReference { Val = clampedLevel },
                         new NumberingId { Val = numId }),
                     new SpacingBetweenLines { After = "60" }));
-                AppendInlines(para, item.PrimaryInlines, mainPart, forceBold: false, forceMuted: false);
+                AppendInlines(para, item.PrimaryInlines, mainPart, hyperlinks, forceBold: false, forceMuted: false);
                 container.Append(para);
             }
 
@@ -192,25 +204,35 @@ internal static class DocxExporter
             {
                 if (sub is MdList nested)
                 {
-                    AppendList(nested, container, mainPart, level + 1);
+                    AppendList(nested, container, mainPart, hyperlinks, level + 1);
                 }
                 else if (sub is not MdParagraph)
                 {
-                    AppendBlocks([sub], container, mainPart, (clampedLevel + 1) * 360);
+                    AppendBlocks([sub], container, mainPart, hyperlinks, (clampedLevel + 1) * 360);
                 }
             }
         }
     }
 
-    static void AppendInlines(Paragraph para, IReadOnlyList<MdInline> inlines, MainDocumentPart mainPart, bool forceBold, bool forceMuted)
+    static void AppendInlines(
+        Paragraph para,
+        IReadOnlyList<MdInline> inlines,
+        MainDocumentPart mainPart,
+        Dictionary<string, string> hyperlinks,
+        bool forceBold,
+        bool forceMuted)
     {
         foreach (var inline in inlines)
         {
             var run = BuildRun(inline, forceBold, forceMuted);
             if (!string.IsNullOrWhiteSpace(inline.LinkUrl) && Uri.TryCreate(inline.LinkUrl, UriKind.Absolute, out var uri))
             {
-                var rel = mainPart.AddHyperlinkRelationship(uri, true);
-                para.Append(new Hyperlink(run) { Id = rel.Id });
+                if (!hyperlinks.TryGetValue(inline.LinkUrl, out var relId))
+                {
+                    relId = mainPart.AddHyperlinkRelationship(uri, true).Id;
+                    hyperlinks[inline.LinkUrl] = relId;
+                }
+                para.Append(new Hyperlink(run) { Id = relId });
             }
             else
             {
@@ -241,16 +263,24 @@ internal static class DocxExporter
         }
 
         var run = new Run(rPr);
-        var parts = inline.Text.Split('\n');
-        for (var i = 0; i < parts.Length; i++)
+        if (!inline.Text.Contains('\n'))
         {
-            if (i > 0) run.Append(new Break());
-            run.Append(new Text(parts[i]) { Space = SpaceProcessingModeValues.Preserve });
+            run.Append(new Text(inline.Text) { Space = SpaceProcessingModeValues.Preserve });
+        }
+        else
+        {
+            var first = true;
+            foreach (var part in inline.Text.AsSpan().EnumerateLines())
+            {
+                if (!first) run.Append(new Break());
+                first = false;
+                run.Append(new Text(part.ToString()) { Space = SpaceProcessingModeValues.Preserve });
+            }
         }
         return run;
     }
 
-    static Table BuildTable(MdTable model, MainDocumentPart mainPart)
+    static Table BuildTable(MdTable model, MainDocumentPart mainPart, Dictionary<string, string> hyperlinks)
     {
         var table = new Table(new TableProperties(
             new TableWidth { Width = "5000", Type = TableWidthUnitValues.Pct },
@@ -280,7 +310,7 @@ internal static class DocxExporter
                 if (isHeader) tcProps.Append(new Shading { Val = ShadingPatternValues.Clear, Fill = "F6F8FA" });
 
                 var para = new Paragraph(new ParagraphProperties(new SpacingBetweenLines { After = "0" }));
-                AppendInlines(para, cellInlines, mainPart, forceBold: isHeader, forceMuted: false);
+                AppendInlines(para, cellInlines, mainPart, hyperlinks, forceBold: isHeader, forceMuted: false);
                 tr.Append(new TableCell(tcProps, para));
             }
             table.Append(tr);

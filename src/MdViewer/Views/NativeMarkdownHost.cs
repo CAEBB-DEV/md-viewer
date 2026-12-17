@@ -412,11 +412,29 @@ internal sealed class NativeMarkdownHost : INativeMarkdownHost
 
         try
         {
-            var blocks = viewer.GetVisualDescendants().OfType<CTextBlock>().ToList();
-            var block = blocks.FirstOrDefault(b => !b.Classes.Contains("ListMarker") && new Rect(b.Bounds.Size).Contains(e.GetPosition(b)));
+            CTextBlock? block = null;
+            if (e.Source is Visual source &&
+                source.FindAncestorOfType<CTextBlock>(includeSelf: true) is { } direct &&
+                !direct.Classes.Contains("ListMarker") &&
+                new Rect(direct.Bounds.Size).Contains(e.GetPosition(direct)))
+            {
+                block = direct;
+            }
+            else
+            {
+                foreach (var candidate in viewer.GetVisualDescendants().OfType<CTextBlock>())
+                {
+                    if (!candidate.Classes.Contains("ListMarker") &&
+                        new Rect(candidate.Bounds.Size).Contains(e.GetPosition(candidate)))
+                    {
+                        block = candidate;
+                        break;
+                    }
+                }
+            }
             if (block is null) return;
 
-            foreach (var other in blocks) other.ClearSelection();
+            foreach (var other in viewer.GetVisualDescendants().OfType<CTextBlock>()) other.ClearSelection();
             var text = block.Text;
             if (string.IsNullOrEmpty(text)) return;
 

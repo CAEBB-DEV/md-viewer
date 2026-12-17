@@ -257,31 +257,21 @@ public static class PptxConverter
     {
         if (segments.Count == 0) return string.Empty;
 
-        var merged = new List<SlideSegment>(segments.Count);
-        foreach (var seg in segments)
-        {
-            var norm = allowFormatting ? seg : seg with { Bold = false, Italic = false };
-            if (merged.Count > 0 &&
-                merged[^1].Bold == norm.Bold &&
-                merged[^1].Italic == norm.Italic &&
-                string.Equals(merged[^1].LinkUrl, norm.LinkUrl, StringComparison.Ordinal))
-            {
-                merged[^1] = merged[^1] with { Text = merged[^1].Text + norm.Text };
-            }
-            else
-            {
-                merged.Add(norm);
-            }
-        }
-
         var sb = new StringBuilder();
-        foreach (var seg in merged)
+        var groupText = new StringBuilder();
+        SlideSegment? current = null;
+
+        void FlushGroup()
         {
-            var text = seg.Text;
+            if (current is null) return;
+            var text = groupText.ToString();
+            groupText.Clear();
+
             if (string.IsNullOrWhiteSpace(text))
             {
                 sb.Append(text);
-                continue;
+                current = null;
+                return;
             }
 
             var leadLen = 0;
@@ -293,19 +283,40 @@ public static class PptxConverter
             var trail = trailLen > 0 ? text[^trailLen..] : string.Empty;
             var core = text[leadLen..(text.Length - trailLen)];
 
-            if (seg.Bold && seg.Italic) core = $"***{core}***";
-            else if (seg.Bold) core = $"**{core}**";
-            else if (seg.Italic) core = $"*{core}*";
+            if (current.Bold && current.Italic) core = $"***{core}***";
+            else if (current.Bold) core = $"**{core}**";
+            else if (current.Italic) core = $"*{core}*";
 
-            if (!string.IsNullOrWhiteSpace(seg.LinkUrl))
+            if (!string.IsNullOrWhiteSpace(current.LinkUrl))
             {
-                core = string.Equals(core, seg.LinkUrl, StringComparison.OrdinalIgnoreCase)
-                    ? seg.LinkUrl
-                    : $"[{core}]({seg.LinkUrl})";
+                core = string.Equals(core, current.LinkUrl, StringComparison.OrdinalIgnoreCase)
+                    ? current.LinkUrl
+                    : $"[{core}]({current.LinkUrl})";
             }
 
             sb.Append(lead).Append(core).Append(trail);
+            current = null;
         }
+
+        foreach (var seg in segments)
+        {
+            var norm = allowFormatting ? seg : seg with { Bold = false, Italic = false };
+            if (current is not null &&
+                current.Bold == norm.Bold &&
+                current.Italic == norm.Italic &&
+                string.Equals(current.LinkUrl, norm.LinkUrl, StringComparison.Ordinal))
+            {
+                groupText.Append(norm.Text);
+            }
+            else
+            {
+                FlushGroup();
+                current = norm;
+                groupText.Append(norm.Text);
+            }
+        }
+
+        FlushGroup();
         return sb.ToString();
     }
 

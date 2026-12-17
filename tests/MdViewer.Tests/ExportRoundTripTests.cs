@@ -1,4 +1,3 @@
-using System;
 using System.IO;
 using System.Linq;
 using System.Threading.Tasks;
@@ -83,7 +82,7 @@ public sealed class ExportRoundTripTests
     {
         using var tmp = new TempDir();
         var outPath = tmp.FilePath("oscuro.pdf");
-        var longCode = string.Join('\n', System.Linq.Enumerable.Range(1, 90).Select(i => $"Console.WriteLine(\"Línea {i}\");"));
+        var longCode = string.Join('\n', Enumerable.Range(1, 90).Select(i => $"Console.WriteLine(\"Línea {i}\");"));
         var md = $"# Prueba Oscura\n\n```csharp\n{longCode}\n```";
 
         await DocumentExporterService.ExportAsync(md, outPath, ExportFormatId.Pdf, new ExportOptions { DarkTheme = true });

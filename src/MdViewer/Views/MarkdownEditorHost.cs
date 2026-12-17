@@ -86,9 +86,13 @@ internal sealed class MarkdownEditorHost : IMarkdownEditorHost
             };
             node.EditorDocument = doc;
         }
-        else if (!node.IsDirty && doc.Text != (node.Content ?? ""))
+        else if (!node.IsDirty)
         {
-            SyncExternalText(node, node.Content ?? "");
+            var expected = node.Content ?? "";
+            if (doc.TextLength != expected.Length || doc.Text != expected)
+            {
+                SyncExternalText(node, expected);
+            }
         }
 
         if (!ReferenceEquals(_editor.Document, doc))
@@ -102,7 +106,8 @@ internal sealed class MarkdownEditorHost : IMarkdownEditorHost
 
     public void SyncExternalText(FsNode node, string text)
     {
-        if (node.EditorDocument is not TextDocument doc || doc.Text == text) return;
+        if (node.EditorDocument is not TextDocument doc) return;
+        if (doc.TextLength == text.Length && doc.Text == text) return;
         _suppressChange = true;
         try
         {

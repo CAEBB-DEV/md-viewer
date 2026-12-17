@@ -22,9 +22,6 @@ public static partial class DocxConverter
     [GeneratedRegex(@"^(?:heading|t[ií]tulo|ttulo)\s*([1-6])$", RegexOptions.IgnoreCase)]
     private static partial Regex HeadingStyleRegex();
 
-    [GeneratedRegex(@"^([1-6])$")]
-    private static partial Regex TrailingDigitRegex();
-
     public static string Convert(string filePath, ConversionOptions options, List<string> warnings)
     {
         using var fs = File.OpenRead(filePath);
@@ -145,11 +142,12 @@ public static partial class DocxConverter
             value.Equals("Subtítulo", StringComparison.OrdinalIgnoreCase))
             return 2;
 
-        if (value.StartsWith("Ttulo", StringComparison.OrdinalIgnoreCase) ||
-            value.StartsWith("Heading", StringComparison.OrdinalIgnoreCase))
+        if (value.Length > 0 &&
+            (value.StartsWith("Ttulo", StringComparison.OrdinalIgnoreCase) ||
+             value.StartsWith("Heading", StringComparison.OrdinalIgnoreCase)))
         {
-            var tail = value[^1..];
-            if (TrailingDigitRegex().IsMatch(tail)) return int.Parse(tail);
+            var last = value[^1];
+            if (last is >= '1' and <= '6') return last - '0';
         }
 
         return null;
@@ -341,34 +339,42 @@ public static partial class DocxConverter
         if (segments.Count == 0) return string.Empty;
 
         // Agrupa segmentos contiguos con idéntico estilo para evitar "**a****b**"
-        var merged = new List<InlineSegment>(segments.Count);
+        var sb = new StringBuilder();
+        var groupText = new StringBuilder();
+        InlineSegment? current = null;
+
+        void FlushGroup()
+        {
+            if (current is null) return;
+            sb.Append(FormatSegment(current with { Text = groupText.ToString() }));
+            groupText.Clear();
+            current = null;
+        }
+
         foreach (var seg in segments)
         {
             var norm = allowFormatting
                 ? seg
                 : seg with { Bold = false, Italic = false, Strike = false, Code = false };
 
-            if (merged.Count > 0 &&
-                merged[^1].Bold == norm.Bold &&
-                merged[^1].Italic == norm.Italic &&
-                merged[^1].Strike == norm.Strike &&
-                merged[^1].Code == norm.Code &&
-                string.Equals(merged[^1].LinkUrl, norm.LinkUrl, StringComparison.Ordinal))
+            if (current is not null &&
+                current.Bold == norm.Bold &&
+                current.Italic == norm.Italic &&
+                current.Strike == norm.Strike &&
+                current.Code == norm.Code &&
+                string.Equals(current.LinkUrl, norm.LinkUrl, StringComparison.Ordinal))
             {
-                merged[^1] = merged[^1] with { Text = merged[^1].Text + norm.Text };
+                groupText.Append(norm.Text);
             }
             else
             {
-                merged.Add(norm);
+                FlushGroup();
+                current = norm;
+                groupText.Append(norm.Text);
             }
         }
 
-        var sb = new StringBuilder();
-        foreach (var seg in merged)
-        {
-            var formatted = FormatSegment(seg);
-            sb.Append(formatted);
-        }
+        FlushGroup();
         return sb.ToString();
     }
 

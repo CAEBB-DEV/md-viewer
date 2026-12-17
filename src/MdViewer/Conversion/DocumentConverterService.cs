@@ -5,6 +5,7 @@ using System.Linq;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
+using MdViewer.ViewModels;
 
 namespace MdViewer.Conversion;
 
@@ -29,13 +30,6 @@ public static class DocumentConverterService
 
     static readonly HashSet<string> ExtensionSet = new(SupportedExtensions, StringComparer.OrdinalIgnoreCase);
 
-    static readonly HashSet<string> ExcludedDirs = new(StringComparer.OrdinalIgnoreCase)
-    {
-        ".git", ".svn", ".hg", "node_modules", ".vs", ".idea", ".vscode", "bin", "obj",
-        ".cache", ".local", "dist", "build", "$RECYCLE.BIN", "System Volume Information",
-        ".Trash", ".Trashes"
-    };
-
     public static bool IsSupported(string? path) =>
         !string.IsNullOrWhiteSpace(path) && ExtensionSet.Contains(Path.GetExtension(path));
 
@@ -52,10 +46,13 @@ public static class DocumentConverterService
         while (pending.Count > 0)
         {
             var current = pending.Pop();
-            IEnumerable<string> files;
+            List<string> files;
             try
             {
-                files = Directory.EnumerateFiles(current).OrderBy(f => f, StringComparer.CurrentCultureIgnoreCase);
+                files = Directory.EnumerateFiles(current)
+                    .Where(f => IsSupported(f) && !Path.GetFileName(f).StartsWith("~$", StringComparison.Ordinal))
+                    .ToList();
+                files.Sort(StringComparer.CurrentCultureIgnoreCase);
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {
@@ -64,27 +61,29 @@ public static class DocumentConverterService
 
             foreach (var file in files)
             {
-                if (IsSupported(file) && !Path.GetFileName(file).StartsWith("~$", StringComparison.Ordinal))
-                {
-                    yield return file;
-                }
+                yield return file;
             }
 
-            IEnumerable<string> dirs;
+            List<string> dirs;
             try
             {
-                dirs = Directory.EnumerateDirectories(current).OrderByDescending(d => d, StringComparer.CurrentCultureIgnoreCase);
+                dirs = Directory.EnumerateDirectories(current)
+                    .Where(d =>
+                    {
+                        var name = Path.GetFileName(d);
+                        return !name.StartsWith('.') && !FsNode.ExcludedDirs.Contains(name);
+                    })
+                    .ToList();
+                dirs.Sort(StringComparer.CurrentCultureIgnoreCase);
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {
                 continue;
             }
 
-            foreach (var dir in dirs)
+            for (var i = dirs.Count - 1; i >= 0; i--)
             {
-                var name = Path.GetFileName(dir);
-                if (name.StartsWith('.') || ExcludedDirs.Contains(name)) continue;
-                pending.Push(dir);
+                pending.Push(dirs[i]);
             }
         }
     }

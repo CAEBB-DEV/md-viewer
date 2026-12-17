@@ -46,11 +46,6 @@ public partial class ConvertFileItem : ObservableObject
         _ => string.Empty,
     };
 
-    public ConvertFileItem(string sourcePath)
-        : this(Path.GetFullPath(sourcePath), null)
-    {
-    }
-
     internal ConvertFileItem(string fullPath, long? knownBytes)
     {
         SourcePath = fullPath;
@@ -297,37 +292,11 @@ public partial class ConvertViewModel : ObservableObject
                 }
             }
 
-            _bulkUpdating = true;
-            try
-            {
-                foreach (var item in succeeded)
-                {
-                    _queuedPaths.Remove(item.SourcePath);
-                    Items.Remove(item);
-                }
-            }
-            finally
-            {
-                _bulkUpdating = false;
-            }
-            if (succeeded.Count > 0) NotifyQueueChanged();
+            RemoveSucceeded(succeeded);
         }
         catch (OperationCanceledException)
         {
-            _bulkUpdating = true;
-            try
-            {
-                foreach (var item in succeeded)
-                {
-                    _queuedPaths.Remove(item.SourcePath);
-                    Items.Remove(item);
-                }
-            }
-            finally
-            {
-                _bulkUpdating = false;
-            }
-            if (succeeded.Count > 0) NotifyQueueChanged();
+            RemoveSucceeded(succeeded);
             SummaryText = "Importación cancelada.";
         }
         finally
@@ -338,6 +307,34 @@ public partial class ConvertViewModel : ObservableObject
             UpdateSummary();
             OnBatchFinished?.Invoke(convertedCount, notices);
         }
+    }
+
+    void RemoveSucceeded(List<ConvertFileItem> succeeded)
+    {
+        if (succeeded.Count == 0) return;
+
+        _bulkUpdating = true;
+        try
+        {
+            if (succeeded.Count == Items.Count)
+            {
+                _queuedPaths.Clear();
+                Items.Clear();
+            }
+            else
+            {
+                foreach (var item in succeeded)
+                {
+                    _queuedPaths.Remove(item.SourcePath);
+                    Items.Remove(item);
+                }
+            }
+        }
+        finally
+        {
+            _bulkUpdating = false;
+        }
+        NotifyQueueChanged();
     }
 
     public void CancelConversion() => _cts?.Cancel();

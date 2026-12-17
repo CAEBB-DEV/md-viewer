@@ -1,7 +1,6 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
-using System.Text;
 using DocSharp.Binary.DocFileFormat;
 using DocSharp.Binary.OpenXmlLib;
 using DocSharp.Binary.StructuredStorage.Reader;
@@ -35,19 +34,17 @@ public static class DocConverter
 
         try
         {
-            byte[] docxBytes;
+            using var ms = new MemoryStream();
             using (var reader = new StructuredStorageReader(filePath))
             {
                 var wordDoc = new WordDocument(reader);
-                using var ms = new MemoryStream();
-                using (var outDoc = BinaryWordDoc.Create(ms, WordprocessingDocumentType.Document))
-                {
-                    DocSharp.Binary.WordprocessingMLMapping.Converter.Convert(wordDoc, outDoc);
-                }
-                docxBytes = ms.ToArray();
+                using var outDoc = BinaryWordDoc.Create(ms, WordprocessingDocumentType.Document);
+                DocSharp.Binary.WordprocessingMLMapping.Converter.Convert(wordDoc, outDoc);
             }
 
-            using var docxStream = new MemoryStream(docxBytes, writable: false);
+            using var docxStream = ms.TryGetBuffer(out var seg)
+                ? new MemoryStream(seg.Array!, seg.Offset, seg.Count, writable: false)
+                : new MemoryStream(ms.ToArray(), writable: false);
             return DocxConverter.Convert(docxStream, options, warnings);
         }
         catch (InvalidOperationException)

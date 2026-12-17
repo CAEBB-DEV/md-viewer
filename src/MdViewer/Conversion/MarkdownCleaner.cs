@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.Linq;
 using System.Text;
 using System.Text.RegularExpressions;
 
@@ -24,36 +23,32 @@ public static partial class MarkdownCleaner
     {
         if (string.IsNullOrWhiteSpace(markdown)) return string.Empty;
 
-        var normalized = StripInvisibleAndNormalizeSpaces(markdown)
-            .Replace("\r\n", "\n", StringComparison.Ordinal)
-            .Replace('\r', '\n');
-
-        var lines = normalized.Split('\n');
-        var result = new List<string>(lines.Length);
+        var normalized = StripInvisibleAndNormalizeSpaces(markdown);
+        var result = new List<string>();
         var inFence = false;
         var blankRun = 0;
 
-        foreach (var rawLine in lines)
+        foreach (var rawLine in normalized.AsSpan().EnumerateLines())
         {
-            var line = rawLine.TrimEnd();
-            var trimmedStart = line.TrimStart();
+            var lineSpan = rawLine.TrimEnd();
+            var trimmedStart = lineSpan.TrimStart();
 
             if (trimmedStart.StartsWith("```", StringComparison.Ordinal) ||
                 trimmedStart.StartsWith("~~~", StringComparison.Ordinal))
             {
                 inFence = !inFence;
                 blankRun = 0;
-                result.Add(line);
+                result.Add(lineSpan.ToString());
                 continue;
             }
 
             if (inFence)
             {
-                result.Add(line);
+                result.Add(lineSpan.ToString());
                 continue;
             }
 
-            if (line.Length == 0)
+            if (lineSpan.Length == 0)
             {
                 blankRun++;
                 if (blankRun <= (options.CompactWhitespace ? 1 : 2) && result.Count > 0)
@@ -64,13 +59,14 @@ public static partial class MarkdownCleaner
             }
 
             blankRun = 0;
+            var line = lineSpan.ToString();
 
             if (options.CompactWhitespace && !trimmedStart.StartsWith('|'))
             {
                 // Preserva la sangría inicial (listas anidadas) y compacta espacios múltiples internos
-                var indentLen = line.Length - trimmedStart.Length;
+                var indentLen = lineSpan.Length - trimmedStart.Length;
                 var indent = indentLen > 0 ? line[..indentLen] : string.Empty;
-                var collapsed = MultiInlineSpaces().Replace(trimmedStart, " ");
+                var collapsed = MultiInlineSpaces().Replace(line[indentLen..], " ");
                 line = indent + collapsed;
             }
 
@@ -159,9 +155,23 @@ public static partial class MarkdownCleaner
     {
         if (string.IsNullOrEmpty(text)) return string.Empty;
 
-        var sb = new StringBuilder(text.Length);
-        foreach (var c in text)
+        // Ruta rápida sin asignaciones si todo el texto ya está limpio
+        var firstDirty = -1;
+        for (var i = 0; i < text.Length; i++)
         {
+            if (NeedsNormalization(text[i]))
+            {
+                firstDirty = i;
+                break;
+            }
+        }
+        if (firstDirty < 0) return text;
+
+        var sb = new StringBuilder(text.Length);
+        sb.Append(text, 0, firstDirty);
+        for (var i = firstDirty; i < text.Length; i++)
+        {
+            var c = text[i];
             if (c is '\u200B' or '\u200C' or '\u200D' or '\uFEFF' or '\u00AD')
                 continue;
 
@@ -178,6 +188,11 @@ public static partial class MarkdownCleaner
         }
         return sb.ToString();
     }
+
+    static bool NeedsNormalization(char c) =>
+        c is '\u200B' or '\u200C' or '\u200D' or '\uFEFF' or '\u00AD'
+            or '\u00A0' or >= '\u2000' and <= '\u200A' or '\u202F' or '\u205F' or '\u3000'
+        || (char.IsControl(c) && c is not '\n' and not '\r' and not '\t');
 
     static string NormalizeCell(string? value)
     {

@@ -48,7 +48,7 @@
         <Setter Property="FontSize" Value="16" />
         <Setter Property="Foreground" Value="{DynamicResource GhFg}" />
         <Setter Property="TextWrapping" Value="Wrap" />
-        <!-- Color de la selección de texto (definido por tema en MainWindow.axaml) -->
+        <!-- Color de la selección de texto (definido por tema en App.axaml) -->
         <Setter Property="SelectionBrush" Value="{DynamicResource ViewerSelectionBrush}" />
     </Style>
 

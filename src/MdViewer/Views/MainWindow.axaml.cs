@@ -26,15 +26,6 @@ public partial class MainWindow : Window
 {
     const double NarrowWidth = 760;
 
-    static readonly string[] ConvertibleExtensions =
-    [
-        ".pdf",
-        ".doc", ".docx", ".rtf", ".odt",
-        ".ppt", ".pptx", ".pps", ".ppsx", ".odp",
-        ".xls", ".xlsx", ".xlsm", ".csv", ".ods",
-        ".html", ".htm", ".json", ".xml",
-    ];
-
     bool? _narrow;
     bool _closeConfirmed;
     bool _filesMinHeightPending;
@@ -271,9 +262,10 @@ public partial class MainWindow : Window
             var folder = vm.DocumentFolder;
             var dark = IsDark;
             var width = Math.Round(WidthSlider.Value / 2) * 2;
+            var canSave = vm.CanSave;
             try
             {
-                var uri = await Task.Run(() => MarkdownHtml.WritePage(markdown, folder, dark, width));
+                var uri = await Task.Run(() => MarkdownHtml.WritePage(markdown, folder, dark, width, canSave));
                 if (version != _webRenderVersion) return;
                 if (!vm.ShowWebViewer || (Split.DisplayMode == SplitViewDisplayMode.Overlay && Split.IsPaneOpen)) return;
 
@@ -291,12 +283,33 @@ public partial class MainWindow : Window
                 show = false;
             }
         }
-        if (_webViewer is not null) _webViewer.IsVisible = show;
+        if (_webViewer is not null)
+        {
+            _webViewer.IsVisible = show;
+            if (show) _webViewer.SetCanSave(vm.CanSave);
+        }
     }
 
-    // Enlaces del visor web: anclas en la misma página, otros .md en la app, el resto en la app del sistema
+    // Enlaces del visor web: acciones flotantes del documento, anclas en la página, otros .md en la app o enlaces externos
     async void OpenLink(Uri uri)
     {
+        if (uri.Scheme.Equals("mdviewer", StringComparison.OrdinalIgnoreCase))
+        {
+            switch (uri.Host.ToLowerInvariant())
+            {
+                case "edit":
+                    Vm.IsEditing = true;
+                    break;
+                case "save":
+                    if (Vm.SaveCommand.CanExecute(null)) Vm.SaveCommand.Execute(null);
+                    break;
+                case "close":
+                    if (Vm.CloseViewCommand.CanExecute(null)) Vm.CloseViewCommand.Execute(null);
+                    break;
+            }
+            return;
+        }
+
         if (uri.Fragment.Length > 1 && (!uri.IsFile || Directory.Exists(uri.LocalPath)))
         {
             if (_webViewer is not null) await _webViewer.ScrollToAnchorAsync(uri.Fragment[1..]);
@@ -409,13 +422,13 @@ public partial class MainWindow : Window
         foreach (var path in items.Select(f => f.TryGetLocalPath()).OfType<string>())
         {
             var ext = IOPath.GetExtension(path);
-            if (Directory.Exists(path) || Array.Exists(ConvertibleExtensions, x => string.Equals(x, ext, StringComparison.OrdinalIgnoreCase)))
-            {
-                convertible.Add(path);
-            }
-            else if (ext.Equals(".md", StringComparison.OrdinalIgnoreCase))
+            if (ext.Equals(".md", StringComparison.OrdinalIgnoreCase))
             {
                 mdFiles.Add(path);
+            }
+            else if (Directory.Exists(path) || IsConvertibleDrop(path))
+            {
+                convertible.Add(path);
             }
         }
 
@@ -430,6 +443,9 @@ public partial class MainWindow : Window
             await Vm.Converter.AddPathsAsync(convertible);
         }
     }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    static bool IsConvertibleDrop(string path) => MdViewer.Conversion.DocumentConverterService.IsSupported(path);
 
     async void AddFolder(object? sender, RoutedEventArgs e)
     {
@@ -523,10 +539,24 @@ public partial class MainWindow : Window
     // más y el separador no lo deja bajar de ahí). Tope: Carpetas conserva su mínimo; si no caben, Archivos se desplaza.
     void UpdateFilesMinHeight()
     {
-        var rows = FilesTree.GetRealizedContainers().ToList();
-        var content = FilesHint.IsVisible
-            ? FilesHint.Bounds.Height + FilesHint.Margin.Top + FilesHint.Margin.Bottom
-            : rows.Count == 0 ? 0 : rows.Average(r => r.Bounds.Height) * FilesTree.ItemCount + FilesTree.Padding.Top + FilesTree.Padding.Bottom;
+        double content;
+        if (FilesHint.IsVisible)
+        {
+            content = FilesHint.Bounds.Height + FilesHint.Margin.Top + FilesHint.Margin.Bottom;
+        }
+        else
+        {
+            double heightSum = 0;
+            var rowCount = 0;
+            foreach (var rowContainer in FilesTree.GetRealizedContainers())
+            {
+                heightSum += rowContainer.Bounds.Height;
+                rowCount++;
+            }
+            content = rowCount == 0
+                ? 0
+                : (heightSum / rowCount) * FilesTree.ItemCount + FilesTree.Padding.Top + FilesTree.Padding.Bottom;
+        }
         var needed = FilesHeader.Bounds.Bottom + FilesHeader.Margin.Bottom + content + 2; // + borde del panel
         var max = ExplorerGrid.Bounds.Height - ExplorerGrid.RowDefinitions[1].ActualHeight
                   - (FoldersBody.IsVisible ? PanelMinHeight : FoldersBody.FindAncestorOfType<Border>()?.Bounds.Height ?? 0);
@@ -660,6 +690,9 @@ public partial class MainWindow : Window
                 break;
             case nameof(MainViewModel.IsExportOpen):
                 UpdateExportPanel();
+                break;
+            case nameof(MainViewModel.CanSave):
+                if (_webViewer?.IsVisible == true) _webViewer.SetCanSave(Vm.CanSave);
                 break;
             case nameof(MainViewModel.ShowNativeViewer):
             case nameof(MainViewModel.NativeMarkdown):

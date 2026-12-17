@@ -257,10 +257,21 @@ public partial class MainViewModel : ObservableObject
             return;
         }
 
-        foreach (var (path, isFolder) in entries)
+        var existing = new HashSet<string>(PathComparer);
+        foreach (var node in Files)
         {
-            if (Files.Concat(Folders).Any(r => SamePath(r.FullPath, path))) continue;
-            var node = FsNode.FromKnownType(path, isFolder);
+            if (!string.IsNullOrEmpty(node.FullPath)) existing.Add(node.FullPath);
+        }
+        foreach (var node in Folders)
+        {
+            if (!string.IsNullOrEmpty(node.FullPath)) existing.Add(node.FullPath);
+        }
+
+        foreach (var (rawPath, isFolder) in entries)
+        {
+            var fullPath = Path.GetFullPath(rawPath);
+            if (!existing.Add(fullPath)) continue;
+            var node = FsNode.FromKnownType(fullPath, isFolder);
             (isFolder ? Folders : Files).Add(node);
         }
     }

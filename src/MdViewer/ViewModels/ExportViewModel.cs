@@ -8,6 +8,7 @@ namespace MdViewer.ViewModels;
 
 public partial class ExportViewModel : ObservableObject
 {
+    static readonly char[] InvalidFileNameChars = Path.GetInvalidFileNameChars();
     [ObservableProperty]
     [NotifyPropertyChangedFor(
         nameof(SelectedFormatInfo),
@@ -153,8 +154,7 @@ public partial class ExportViewModel : ObservableObject
             return false;
         }
 
-        var invalidChars = Path.GetInvalidFileNameChars();
-        if (rawName.IndexOfAny(invalidChars) >= 0 || rawName.Contains('/') || rawName.Contains('\\'))
+        if (rawName.IndexOfAny(InvalidFileNameChars) >= 0 || rawName.Contains('/') || rawName.Contains('\\'))
         {
             error = "El nombre del archivo contiene caracteres no permitidos.";
             return false;

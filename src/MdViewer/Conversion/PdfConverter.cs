@@ -24,10 +24,7 @@ public static partial class PdfConverter
         double FontSize,
         bool IsBold);
 
-    sealed record BlockInfo(
-        List<LineInfo> Lines,
-        double MedianFontSize,
-        bool AllBold);
+    sealed record BlockInfo(List<LineInfo> Lines);
 
     [GeneratedRegex(@"\d+")]
     private static partial Regex Digits();
@@ -61,6 +58,7 @@ public static partial class PdfConverter
         {
             var pages = new List<List<BlockInfo>>();
             var fontSizeSamples = new List<(double Size, int Weight)>();
+            var sizeBuffer = new List<double>();
 
             foreach (var page in document.GetPages())
             {
@@ -76,9 +74,9 @@ public static partial class PdfConverter
                     blocks = RecursiveXYCut.Instance.GetBlocks(words);
                 }
 
-                var ordered = blocks.Count > 1
-                    ? UnsupervisedReadingOrderDetector.Instance.Get(blocks).ToList()
-                    : blocks.ToList();
+                IEnumerable<TextBlock> ordered = blocks.Count > 1
+                    ? UnsupervisedReadingOrderDetector.Instance.Get(blocks)
+                    : blocks;
 
                 var pageHeight = Math.Max(1.0, page.Height);
                 var pageBlocks = new List<BlockInfo>();
@@ -91,9 +89,8 @@ public static partial class PdfConverter
                         var text = MarkdownCleaner.StripInvisibleAndNormalizeSpaces(textLine.Text).Trim();
                         if (text.Length == 0) continue;
 
-                        var lineLetters = textLine.Words.SelectMany(w => w.Letters).ToList();
-                        var fontSize = ComputeMedianFontSize(lineLetters);
-                        var isBold = IsLineBold(lineLetters);
+                        var fontSize = ComputeMedianFontSize(textLine.Words, sizeBuffer);
+                        var isBold = IsLineBold(textLine.Words);
                         var normY = textLine.BoundingBox.Bottom / pageHeight;
 
                         lineInfos.Add(new LineInfo(text, normY, fontSize, isBold));
@@ -105,9 +102,7 @@ public static partial class PdfConverter
 
                     if (lineInfos.Count > 0)
                     {
-                        var blockSize = Median(lineInfos.Where(l => l.FontSize > 0).Select(l => l.FontSize).ToList());
-                        var allBold = lineInfos.All(l => l.IsBold);
-                        pageBlocks.Add(new BlockInfo(lineInfos, blockSize, allBold));
+                        pageBlocks.Add(new BlockInfo(lineInfos));
                     }
                 }
 
@@ -140,7 +135,7 @@ public static partial class PdfConverter
 
                     if (keptLines.Count == 0) continue;
 
-                    foreach (var subBlock in SplitHeadingSubBlocks(keptLines, bodyFontSize))
+                    foreach (var subBlock in SplitHeadingSubBlocks(keptLines, bodyFontSize, sizeBuffer))
                     {
                         var blockText = JoinBlockLines(subBlock.Lines, options.StripPdfNoise);
                         if (blockText.Length == 0) continue;
@@ -206,14 +201,21 @@ public static partial class PdfConverter
 
     static IEnumerable<(List<LineInfo> Lines, int HeadingLevel)> SplitHeadingSubBlocks(
         List<LineInfo> lines,
-        double bodyFontSize)
+        double bodyFontSize,
+        List<double> sizeBuffer)
     {
         var wholeText = JoinBlockLines(lines, dehyphenate: true);
         var wholeAllBold = lines.All(l => l.IsBold);
-        var wholeHeading = DetectHeadingLevel(lines, wholeText, bodyFontSize, wholeAllBold);
+        var wholeHeading = DetectHeadingLevel(lines, wholeText, bodyFontSize, wholeAllBold, sizeBuffer);
         if (wholeHeading > 0)
         {
             yield return (lines, wholeHeading);
+            yield break;
+        }
+
+        if (lines.Count == 1)
+        {
+            yield return (lines, 0);
             yield break;
         }
 
@@ -221,8 +223,8 @@ public static partial class PdfConverter
         var bodyBuffer = new List<LineInfo>();
         foreach (var line in lines)
         {
-            var singleLevel = DetectHeadingLevel([line], line.Text, bodyFontSize, line.IsBold);
-            if (singleLevel > 0 && lines.Count > 1)
+            var singleLevel = DetectHeadingLevel(1, line.FontSize, line.Text, bodyFontSize, line.IsBold);
+            if (singleLevel > 0)
             {
                 if (bodyBuffer.Count > 0)
                 {
@@ -243,19 +245,31 @@ public static partial class PdfConverter
         }
     }
 
-    static int DetectHeadingLevel(List<LineInfo> lines, string joinedText, double bodyFontSize, bool allBold)
+    static int DetectHeadingLevel(
+        List<LineInfo> lines,
+        string joinedText,
+        double bodyFontSize,
+        bool allBold,
+        List<double> sizeBuffer)
     {
-        if (bodyFontSize <= 0 || lines.Count > 2 || joinedText.Length > 140) return 0;
+        sizeBuffer.Clear();
+        foreach (var l in lines)
+        {
+            if (l.FontSize > 0) sizeBuffer.Add(l.FontSize);
+        }
+        return DetectHeadingLevel(lines.Count, Median(sizeBuffer), joinedText, bodyFontSize, allBold);
+    }
+
+    static int DetectHeadingLevel(int lineCount, double lineSize, string joinedText, double bodyFontSize, bool allBold)
+    {
+        if (bodyFontSize <= 0 || lineCount > 2 || joinedText.Length > 140 || lineSize <= 0) return 0;
         if (joinedText.EndsWith('.') || joinedText.EndsWith(',') || joinedText.EndsWith(';')) return 0;
         if (BulletLine().IsMatch(joinedText) || NumberedLine().IsMatch(joinedText)) return 0;
-
-        var lineSize = Median(lines.Where(l => l.FontSize > 0).Select(l => l.FontSize).ToList());
-        if (lineSize <= 0) return 0;
 
         var ratio = lineSize / bodyFontSize;
         if (ratio >= 1.45) return 1;
         if (ratio >= 1.22) return 2;
-        if (ratio >= 1.10 || (allBold && lines.Count == 1 && ratio >= 1.02 && joinedText.Length <= 90)) return 3;
+        if (ratio >= 1.10 || (allBold && lineCount == 1 && ratio >= 1.02 && joinedText.Length <= 90)) return 3;
         return 0;
     }
 
@@ -269,15 +283,16 @@ public static partial class PdfConverter
         {
             var text = line.Text;
             var bulletMatch = BulletLine().Match(text);
-            var numMatch = NumberedLine().Match(text);
-
             if (bulletMatch.Success)
             {
                 FlushCurrent(sb, current, isListLine: inList);
                 inList = true;
                 current.Append("- ").Append(bulletMatch.Groups[1].Value.Trim());
+                continue;
             }
-            else if (numMatch.Success)
+
+            var numMatch = NumberedLine().Match(text);
+            if (numMatch.Success)
             {
                 FlushCurrent(sb, current, isListLine: inList);
                 inList = true;
@@ -349,30 +364,40 @@ public static partial class PdfConverter
         }
     }
 
-    static double ComputeMedianFontSize(List<Letter> letters)
+    static double ComputeMedianFontSize(IReadOnlyList<Word> words, List<double> sizes)
     {
-        var sizes = letters.Select(l => l.PointSize > 0 ? l.PointSize : l.FontSize).Where(s => s > 0).ToList();
+        sizes.Clear();
+        foreach (var word in words)
+        {
+            foreach (var letter in word.Letters)
+            {
+                var size = letter.PointSize > 0 ? letter.PointSize : letter.FontSize;
+                if (size > 0) sizes.Add(size);
+            }
+        }
         return Median(sizes);
     }
 
-    static bool IsLineBold(List<Letter> letters)
+    static bool IsLineBold(IReadOnlyList<Word> words)
     {
-        if (letters.Count == 0) return false;
         var boldCount = 0;
         var total = 0;
-        foreach (var l in letters)
+        foreach (var word in words)
         {
-            if (char.IsWhiteSpace(l.Value[0])) continue;
-            total++;
-            var font = l.FontName;
-            if (!string.IsNullOrEmpty(font) &&
-                (font.Contains("Bold", StringComparison.OrdinalIgnoreCase) ||
-                 font.Contains("Black", StringComparison.OrdinalIgnoreCase) ||
-                 font.Contains("Heavy", StringComparison.OrdinalIgnoreCase) ||
-                 font.Contains("Demi", StringComparison.OrdinalIgnoreCase) ||
-                 font.Contains("Semibold", StringComparison.OrdinalIgnoreCase)))
+            foreach (var l in word.Letters)
             {
-                boldCount++;
+                if (char.IsWhiteSpace(l.Value[0])) continue;
+                total++;
+                var font = l.FontName;
+                if (!string.IsNullOrEmpty(font) &&
+                    (font.Contains("Bold", StringComparison.OrdinalIgnoreCase) ||
+                     font.Contains("Black", StringComparison.OrdinalIgnoreCase) ||
+                     font.Contains("Heavy", StringComparison.OrdinalIgnoreCase) ||
+                     font.Contains("Demi", StringComparison.OrdinalIgnoreCase) ||
+                     font.Contains("Semibold", StringComparison.OrdinalIgnoreCase)))
+                {
+                    boldCount++;
+                }
             }
         }
         return total > 0 && boldCount * 2 >= total;

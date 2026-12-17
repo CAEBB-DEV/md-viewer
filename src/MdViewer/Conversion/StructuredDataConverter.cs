@@ -164,15 +164,15 @@ public static class StructuredDataConverter
     static bool TryFormatJsonArrayAsTable(JsonElement array, bool compact, out string tableMd)
     {
         tableMd = string.Empty;
-        var items = array.EnumerateArray().ToList();
-        if (items.Count == 0) return false;
-        if (items.Any(i => i.ValueKind != JsonValueKind.Object)) return false;
+        var count = array.GetArrayLength();
+        if (count == 0) return false;
 
         var columns = new List<string>();
         var colSet = new HashSet<string>(StringComparer.Ordinal);
 
-        foreach (var obj in items)
+        foreach (var obj in array.EnumerateArray())
         {
+            if (obj.ValueKind != JsonValueKind.Object) return false;
             foreach (var prop in obj.EnumerateObject())
             {
                 if (!IsCompactScalarOrInlineArray(prop.Value, out _)) return false;
@@ -186,8 +186,8 @@ public static class StructuredDataConverter
 
         if (columns.Count == 0) return false;
 
-        var rows = new List<IReadOnlyList<string>>(items.Count + 1) { columns };
-        foreach (var obj in items)
+        var rows = new List<IReadOnlyList<string>>(count + 1) { columns };
+        foreach (var obj in array.EnumerateArray())
         {
             var row = new List<string>(columns.Count);
             foreach (var col in columns)

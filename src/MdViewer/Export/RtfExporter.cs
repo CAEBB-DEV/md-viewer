@@ -66,11 +66,12 @@ internal static class RtfExporter
 
                 case MdCodeBlock code:
                     sb.Append($@"\pard\sa140\li{indentTwips + 180}\f1\fs19 ");
-                    var lines = code.Code.Replace("\r\n", "\n", StringComparison.Ordinal).Split('\n');
-                    for (var i = 0; i < lines.Length; i++)
+                    var firstLine = true;
+                    foreach (var line in code.Code.AsSpan().EnumerateLines())
                     {
-                        if (i > 0) sb.Append(@"\line ");
-                        AppendEscapedText(lines[i], sb);
+                        if (!firstLine) sb.Append(@"\line ");
+                        firstLine = false;
+                        AppendEscapedText(line.ToString(), sb);
                     }
                     sb.Append(@"\f0\fs22\par ");
                     break;

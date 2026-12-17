@@ -2,7 +2,6 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
-using System.Linq;
 using System.Text;
 using DocumentFormat.OpenXml;
 using DocumentFormat.OpenXml.Packaging;
@@ -36,14 +35,22 @@ internal static class SpreadsheetExporter
             var wsPart = wbPart.AddNewPart<WorksheetPart>();
             var sheetData = new OxSheetData();
 
+            var maxCols = 0;
+            foreach (var r in sheet.Rows)
+            {
+                if (r.Count > maxCols) maxCols = r.Count;
+            }
+            var colNames = new string[maxCols];
+            for (var c = 0; c < maxCols; c++) colNames[c] = ColumnName(c);
+
             for (var r = 0; r < sheet.Rows.Count; r++)
             {
                 var isHeader = sheet.HasHeader && r == 0;
+                var rowNumber = (r + 1).ToString(CultureInfo.InvariantCulture);
                 var row = new Row { RowIndex = (uint)(r + 1) };
                 for (var c = 0; c < sheet.Rows[r].Count; c++)
                 {
-                    var reference = ColumnName(c) + (r + 1);
-                    row.Append(BuildCell(reference, sheet.Rows[r][c], isHeader));
+                    row.Append(BuildCell(colNames[c] + rowNumber, sheet.Rows[r][c], isHeader));
                 }
                 sheetData.Append(row);
             }
@@ -63,22 +70,26 @@ internal static class SpreadsheetExporter
     {
         var sheets = MarkdownDocModel.ExtractTablesOrSections(blocks);
         var sep = options.CsvSeparator;
-        var sb = new StringBuilder();
+        using var writer = new StreamWriter(outputPath, append: false, new UTF8Encoding(encoderShouldEmitUTF8Identifier: true));
 
         for (var s = 0; s < sheets.Count; s++)
         {
-            if (s > 0) sb.AppendLine();
+            if (s > 0) writer.WriteLine();
             if (sheets.Count > 1)
             {
-                sb.AppendLine(EscapeCsvField(sheets[s].Name, sep));
+                WriteCsvField(writer, sheets[s].Name, sep);
+                writer.WriteLine();
             }
             foreach (var row in sheets[s].Rows)
             {
-                sb.AppendLine(string.Join(sep, row.Select(cell => EscapeCsvField(cell, sep))));
+                for (var c = 0; c < row.Count; c++)
+                {
+                    if (c > 0) writer.Write(sep);
+                    WriteCsvField(writer, row[c], sep);
+                }
+                writer.WriteLine();
             }
         }
-
-        File.WriteAllText(outputPath, sb.ToString(), new UTF8Encoding(encoderShouldEmitUTF8Identifier: true));
     }
 
     static Cell BuildCell(string reference, string rawValue, bool isHeader)
@@ -121,8 +132,28 @@ internal static class SpreadsheetExporter
 
     static string SanitizeSheetName(string name, HashSet<string> usedNames)
     {
-        var invalid = new[] { '\\', '/', '?', '*', '[', ']', ':' };
-        var clean = new string(name.Select(ch => invalid.Contains(ch) ? '_' : ch).ToArray()).Trim('\'', ' ');
+        var hasInvalid = false;
+        foreach (var ch in name)
+        {
+            if (ch is '\\' or '/' or '?' or '*' or '[' or ']' or ':')
+            {
+                hasInvalid = true;
+                break;
+            }
+        }
+
+        var clean = hasInvalid
+            ? string.Create(name.Length, name, static (span, src) =>
+            {
+                for (var i = 0; i < src.Length; i++)
+                {
+                    var ch = src[i];
+                    span[i] = ch is '\\' or '/' or '?' or '*' or '[' or ']' or ':' ? '_' : ch;
+                }
+            })
+            : name;
+
+        clean = clean.Trim('\'', ' ');
         if (clean.Length == 0) clean = "Hoja";
         if (clean.Length > 31) clean = clean[..31];
 
@@ -139,23 +170,27 @@ internal static class SpreadsheetExporter
 
     static string ColumnName(int zeroBasedIndex)
     {
-        var sb = new StringBuilder();
+        Span<char> chars = stackalloc char[8];
+        var pos = chars.Length;
         var n = zeroBasedIndex + 1;
         while (n > 0)
         {
             n--;
-            sb.Insert(0, (char)('A' + (n % 26)));
+            chars[--pos] = (char)('A' + (n % 26));
             n /= 26;
         }
-        return sb.ToString();
+        return new string(chars[pos..]);
     }
 
-    static string EscapeCsvField(string value, char separator)
+    static void WriteCsvField(StreamWriter writer, string value, char separator)
     {
         if (value.Contains(separator) || value.Contains('"') || value.Contains('\n') || value.Contains('\r'))
         {
-            return $"\"{value.Replace("\"", "\"\"", StringComparison.Ordinal)}\"";
+            writer.Write('"');
+            writer.Write(value.Replace("\"", "\"\"", StringComparison.Ordinal));
+            writer.Write('"');
+            return;
         }
-        return value;
+        writer.Write(value);
     }
 }

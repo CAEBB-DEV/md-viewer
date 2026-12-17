@@ -28,22 +28,20 @@ public static class PptConverter
 
         try
         {
-            byte[] pptxBytes;
+            using var ms = new MemoryStream();
             using (var reader = new StructuredStorageReader(filePath))
             {
                 var pptDoc = new PowerpointDocument(reader);
                 var docType = Path.GetExtension(filePath).Equals(".pps", StringComparison.OrdinalIgnoreCase)
                     ? PresentationDocumentType.Slideshow
                     : DocSharp.Binary.PresentationMLMapping.Converter.DetectOutputType(pptDoc);
-                using var ms = new MemoryStream();
-                using (var outDoc = BinaryPptDoc.Create(ms, docType))
-                {
-                    DocSharp.Binary.PresentationMLMapping.Converter.Convert(pptDoc, outDoc);
-                }
-                pptxBytes = ms.ToArray();
+                using var outDoc = BinaryPptDoc.Create(ms, docType);
+                DocSharp.Binary.PresentationMLMapping.Converter.Convert(pptDoc, outDoc);
             }
 
-            using var pptxStream = new MemoryStream(pptxBytes, writable: false);
+            using var pptxStream = ms.TryGetBuffer(out var seg)
+                ? new MemoryStream(seg.Array!, seg.Offset, seg.Count, writable: false)
+                : new MemoryStream(ms.ToArray(), writable: false);
             return PptxConverter.Convert(pptxStream, options, warnings);
         }
         catch (InvalidOperationException)

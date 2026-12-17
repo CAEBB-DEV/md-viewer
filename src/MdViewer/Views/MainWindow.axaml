@@ -37,7 +37,6 @@
             <Setter Property="ClipToBounds" Value="True" />
         </Style>
 
-        <!-- Encabezado de sección del explorador (título + botones compactos) -->
         <!-- Barra superior: botones cuadrados con icono de trazo (atenuado cuando el botón está deshabilitado) -->
         <Style Selector="StackPanel.toolbar > :is(Button)">
             <Setter Property="Width" Value="36" />
@@ -200,7 +199,7 @@
         <Style Selector="Border.key > TextBlock">
             <Setter Property="FontSize" Value="12" />
         </Style>
-        <!-- Botón "Abrir" del encabezado de Archivos: icono de carpeta abierta -->
+        <!-- Botones compactos de icono en encabezados de sección (Crear y Abrir) -->
         <Style Selector="Grid.sectionHeader Button.iconButton">
             <Setter Property="Padding" Value="6,4" />
         </Style>
@@ -231,7 +230,7 @@
                 <TextBlock Grid.Column="1" Margin="10,0,12,0" VerticalAlignment="Center"
                            Text="{Binding Title}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"
                            IsHitTestVisible="False" />
-                <!-- Solo iconos: importar, exportar, editar, guardar, cerrar documento, tema y acerca de -->
+                <!-- Solo iconos: importar, exportar, tema y acerca de -->
                 <StackPanel Grid.Column="2" Classes="toolbar" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center"
                             chrome:WindowDecorationProperties.ElementRole="User">
                     <ToggleButton IsChecked="{Binding IsConverterOpen}"
@@ -246,18 +245,6 @@
                                   AutomationProperties.Name="Exportar documento">
                         <Path Data="M3,10.5 V13 A1,1 0 0 0 4,14 H12 A1,1 0 0 0 13,13 V10.5 M8,10.5 V2.5 M5,5.5 L8,2.5 L11,5.5" />
                     </ToggleButton>
-                    <ToggleButton IsChecked="{Binding IsEditing}" ToolTip.Tip="Editar" AutomationProperties.Name="Editar"
-                                  IsEnabled="{Binding FileName, Converter={x:Static ObjectConverters.IsNotNull}}">
-                        <Path Data="M10.5,2.5 L13.5,5.5 L5.5,13.5 L2.5,13.5 L2.5,10.5 Z M8.5,4.5 L11.5,7.5" />
-                    </ToggleButton>
-                    <Button Command="{Binding SaveCommand}" ToolTip.Tip="Guardar (Ctrl+S)" AutomationProperties.Name="Guardar">
-                        <Path Data="M2.5,2.5 H11 L13.5,5 V13.5 H2.5 Z M5,2.5 V6 H10 V2.5 M5,13.5 V9.5 H11 V13.5" />
-                    </Button>
-                    <Button Command="{Binding CloseViewCommand}" ToolTip.Tip="Cerrar documento"
-                            AutomationProperties.Name="Cerrar documento"
-                            IsEnabled="{Binding FileName, Converter={x:Static ObjectConverters.IsNotNull}}">
-                        <Path Data="M4,4 L12,12 M12,4 L4,12" />
-                    </Button>
                     <Button Click="ToggleTheme" ToolTip.Tip="Tema claro/oscuro" AutomationProperties.Name="Tema claro/oscuro">
                         <!-- Círculo con la mitad derecha rellena -->
                         <Panel>
@@ -456,6 +443,26 @@
 
                         <!-- Editor bajo demanda (MarkdownEditorHost se crea la primera vez que se edita) -->
                         <Panel Name="EditorHost" />
+
+                        <!-- Botones flotantes dentro del panel del MD (se muestran u ocultan según su uso) -->
+                        <StackPanel Classes="toolbar" Orientation="Horizontal" Spacing="6"
+                                    HorizontalAlignment="Right" VerticalAlignment="Top"
+                                    Margin="0,12,26,0" ZIndex="20"
+                                    IsVisible="{Binding HasDocument}">
+                            <ToggleButton IsChecked="{Binding IsEditing}"
+                                          ToolTip.Tip="Editar" AutomationProperties.Name="Editar">
+                                <Path Data="M10.5,2.5 L13.5,5.5 L5.5,13.5 L2.5,13.5 L2.5,10.5 Z M8.5,4.5 L11.5,7.5" />
+                            </ToggleButton>
+                            <Button Command="{Binding SaveCommand}"
+                                    IsVisible="{Binding CanSave}"
+                                    ToolTip.Tip="Guardar (Ctrl+S)" AutomationProperties.Name="Guardar">
+                                <Path Data="M2.5,2.5 H11 L13.5,5 V13.5 H2.5 Z M5,2.5 V6 H10 V2.5 M5,13.5 V9.5 H11 V13.5" />
+                            </Button>
+                            <Button Command="{Binding CloseViewCommand}"
+                                    ToolTip.Tip="Cerrar documento" AutomationProperties.Name="Cerrar documento">
+                                <Path Data="M4,4 L12,12 M12,4 L4,12" />
+                            </Button>
+                        </StackPanel>
                     </Panel>
                 </Border>
                 </SplitView>

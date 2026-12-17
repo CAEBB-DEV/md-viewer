@@ -232,10 +232,12 @@ internal static class MarkdownDocModel
         }
     }
 
+    static readonly string[] NotePrefixes = ["Notas:", "Nota:", "Notes:", "Note:"];
+
     static bool TryExtractSlideNotes(MdQuote quote, out string notes)
     {
         var text = ExtractQuotePlainText(quote);
-        foreach (var prefix in new[] { "Notas:", "Nota:", "Notes:", "Note:" })
+        foreach (var prefix in NotePrefixes)
         {
             if (text.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
             {
@@ -419,22 +421,37 @@ internal static class MarkdownDocModel
     {
         if (source.Count <= 1) return source;
         var merged = new List<MdInline>(source.Count);
+        var groupText = new StringBuilder();
+        MdInline? current = null;
+
+        void Flush()
+        {
+            if (current is null) return;
+            merged.Add(groupText.Length == current.Text.Length ? current : current with { Text = groupText.ToString() });
+            groupText.Clear();
+            current = null;
+        }
+
         foreach (var item in source)
         {
-            if (merged.Count > 0 &&
-                merged[^1].Bold == item.Bold &&
-                merged[^1].Italic == item.Italic &&
-                merged[^1].Strike == item.Strike &&
-                merged[^1].Code == item.Code &&
-                string.Equals(merged[^1].LinkUrl, item.LinkUrl, StringComparison.Ordinal))
+            if (current is not null &&
+                current.Bold == item.Bold &&
+                current.Italic == item.Italic &&
+                current.Strike == item.Strike &&
+                current.Code == item.Code &&
+                string.Equals(current.LinkUrl, item.LinkUrl, StringComparison.Ordinal))
             {
-                merged[^1] = merged[^1] with { Text = merged[^1].Text + item.Text };
+                groupText.Append(item.Text);
             }
             else
             {
-                merged.Add(item);
+                Flush();
+                current = item;
+                groupText.Append(item.Text);
             }
         }
+
+        Flush();
         return merged;
     }
 }

@@ -12,12 +12,6 @@
             <Setter Property="CornerRadius" Value="6" />
             <Setter Property="ClipToBounds" Value="True" />
         </Style>
-        <Style Selector="TextBlock.sectionTitle">
-            <Setter Property="FontSize" Value="11" />
-            <Setter Property="FontWeight" Value="SemiBold" />
-            <Setter Property="Opacity" Value="0.65" />
-            <Setter Property="Margin" Value="0,4,0,2" />
-        </Style>
         <Style Selector="Border.badge">
             <Setter Property="Background" Value="{DynamicResource KeyCapBrush}" />
             <Setter Property="BorderBrush" Value="{DynamicResource LineBrush}" />

@@ -207,9 +207,9 @@ internal static class OpenDocumentExporter
                     break;
 
                 case MdCodeBlock code:
-                    foreach (var line in code.Code.Replace("\r\n", "\n", StringComparison.Ordinal).Split('\n'))
+                    foreach (var line in code.Code.AsSpan().EnumerateLines())
                     {
-                        container.Add(new XElement(Text + "p", new XAttribute(Text + "style-name", "CodePara"), line));
+                        container.Add(new XElement(Text + "p", new XAttribute(Text + "style-name", "CodePara"), line.ToString()));
                     }
                     break;
 

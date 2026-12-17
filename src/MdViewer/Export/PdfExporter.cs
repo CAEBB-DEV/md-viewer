@@ -42,6 +42,7 @@ internal static class PdfExporter
         public SKPaint SubtleBgPaint { get; }
         public SKPaint StrikePaint { get; } = new() { StrokeWidth = 0.8f };
         public SKPaint ThinBorderPaint { get; }
+        public SKPaint BorderLinePaint { get; }
 
         readonly Dictionary<(float Size, bool Bold, bool Italic, bool Mono), SKFont> _fonts = [];
 
@@ -77,6 +78,7 @@ internal static class PdfExporter
             CodeBgPaint = new SKPaint { Color = CodeBg };
             SubtleBgPaint = new SKPaint { Color = SubtleBg };
             ThinBorderPaint = new SKPaint { Color = Border, Style = SKPaintStyle.Stroke, StrokeWidth = 0.7f };
+            BorderLinePaint = new SKPaint { Color = Border };
         }
 
         public SKFont GetFont(float size, bool bold = false, bool italic = false, bool mono = false)
@@ -114,6 +116,7 @@ internal static class PdfExporter
             SubtleBgPaint.Dispose();
             StrikePaint.Dispose();
             ThinBorderPaint.Dispose();
+            BorderLinePaint.Dispose();
 
             SansRegular.Dispose();
             SansBold.Dispose();
@@ -224,10 +227,8 @@ internal static class PdfExporter
                     break;
                 case MdThematicBreak:
                     cursor.EnsureSpace(16f);
-                    using (var rulePaint = new SKPaint { Color = theme.Border, StrokeWidth = 1f })
-                    {
-                        cursor.Canvas.DrawLine(Margin + indent, cursor.Y + 6f, PageWidth - Margin, cursor.Y + 6f, rulePaint);
-                    }
+                    theme.BorderLinePaint.StrokeWidth = 1f;
+                    cursor.Canvas.DrawLine(Margin + indent, cursor.Y + 6f, PageWidth - Margin, cursor.Y + 6f, theme.BorderLinePaint);
                     cursor.Y += 16f;
                     break;
             }
@@ -258,8 +259,8 @@ internal static class PdfExporter
 
         if (heading.Level <= 2)
         {
-            using var linePaint = new SKPaint { Color = theme.Border, StrokeWidth = 0.8f };
-            cursor.Canvas.DrawLine(Margin + indent, cursor.Y + 2f, PageWidth - Margin, cursor.Y + 2f, linePaint);
+            theme.BorderLinePaint.StrokeWidth = 0.8f;
+            cursor.Canvas.DrawLine(Margin + indent, cursor.Y + 2f, PageWidth - Margin, cursor.Y + 2f, theme.BorderLinePaint);
             cursor.Y += 9f;
         }
         else
@@ -335,9 +336,9 @@ internal static class PdfExporter
         RenderBlocks(quote.Blocks, cursor, theme, innerIndent, theme.Muted);
         var endY = Math.Max(startPageY + 12f, cursor.Y - 4f);
 
-        using var barPaint = new SKPaint { Color = theme.Border, StrokeWidth = 2.5f };
+        theme.BorderLinePaint.StrokeWidth = 2.5f;
         var barX = Margin + indent + 4f;
-        cursor.Canvas.DrawLine(barX, Math.Min(startPageY, endY - 10f), barX, endY, barPaint);
+        cursor.Canvas.DrawLine(barX, Math.Min(startPageY, endY - 10f), barX, endY, theme.BorderLinePaint);
         if (endY > quoteStartY) cursor.Y += 4f;
     }
 
@@ -353,11 +354,10 @@ internal static class PdfExporter
         var bgPaint = theme.SubtleBgPaint;
         var borderPaint = theme.ThinBorderPaint;
 
-        var rawLines = code.Code.Replace("\r\n", "\n", StringComparison.Ordinal).Split('\n');
         var wrapped = new List<string>();
-        foreach (var raw in rawLines)
+        foreach (var raw in code.Code.AsSpan().EnumerateLines())
         {
-            wrapped.AddRange(WrapPlainString(raw, font, boxWidth - pad * 2));
+            WrapPlainSpan(raw, font, boxWidth - pad * 2, wrapped);
         }
         if (wrapped.Count == 0) wrapped.Add(string.Empty);
 
@@ -547,31 +547,49 @@ internal static class PdfExporter
                 mono: inline.Code);
             var color = !string.IsNullOrWhiteSpace(inline.LinkUrl) ? theme.Link : baseColor;
 
-            foreach (var token in SplitIntoWrapTokens(inline.Text))
+            var text = inline.Text;
+            var i = 0;
+            while (i < text.Length)
             {
-                if (token == "\n")
+                if (text[i] == '\n')
                 {
                     FlushLine();
+                    i++;
+                    continue;
+                }
+                if (text[i] == '\r')
+                {
+                    i++;
                     continue;
                 }
 
-                var tokenWidth = font.MeasureText(token);
+                var isWs = char.IsWhiteSpace(text[i]);
+                var start = i;
+                i++;
+                while (i < text.Length && text[i] is not '\n' and not '\r' && char.IsWhiteSpace(text[i]) == isWs)
+                {
+                    i++;
+                }
+
+                var len = i - start;
+                var tokenSpan = text.AsSpan(start, len);
+                var tokenWidth = font.MeasureText(tokenSpan);
                 if ((currentRuns.Count > 0 || runText.Length > 0)
                     && currentWidth + tokenWidth > maxWidth
-                    && !string.IsNullOrWhiteSpace(token))
+                    && !isWs)
                 {
                     FlushLine();
                 }
 
                 // Evita espacios iniciales al comienzo de una línea nueva
-                if (currentRuns.Count == 0 && runText.Length == 0 && string.IsNullOrWhiteSpace(token)) continue;
+                if (currentRuns.Count == 0 && runText.Length == 0 && isWs) continue;
 
                 if (ReferenceEquals(pendingFont, font)
                     && pendingColor == color
                     && pendingCode == inline.Code
                     && pendingStrike == inline.Strike)
                 {
-                    runText.Append(token);
+                    runText.Append(text, start, len);
                 }
                 else
                 {
@@ -580,7 +598,7 @@ internal static class PdfExporter
                     pendingColor = color;
                     pendingCode = inline.Code;
                     pendingStrike = inline.Strike;
-                    runText.Append(token);
+                    runText.Append(text, start, len);
                 }
                 currentWidth += tokenWidth;
             }
@@ -594,49 +612,23 @@ internal static class PdfExporter
         return lines;
     }
 
-    static IEnumerable<string> SplitIntoWrapTokens(string text)
-    {
-        var i = 0;
-        while (i < text.Length)
-        {
-            if (text[i] == '\n')
-            {
-                yield return "\n";
-                i++;
-                continue;
-            }
-            if (text[i] == '\r')
-            {
-                i++;
-                continue;
-            }
-            var isWs = char.IsWhiteSpace(text[i]);
-            var start = i;
-            i++;
-            while (i < text.Length && text[i] is not '\n' and not '\r' && char.IsWhiteSpace(text[i]) == isWs)
-            {
-                i++;
-            }
-            yield return text[start..i];
-        }
-    }
-
-    static IEnumerable<string> WrapPlainString(string text, SKFont font, float maxWidth)
+    static void WrapPlainSpan(ReadOnlySpan<char> text, SKFont font, float maxWidth, List<string> output)
     {
         if (text.Length == 0 || font.MeasureText(text) <= maxWidth)
         {
-            yield return text;
-            yield break;
+            output.Add(text.ToString());
+            return;
         }
 
         var start = 0;
         while (start < text.Length)
         {
             var remaining = text.Length - start;
-            if (font.MeasureText(text.AsSpan(start, remaining)) <= maxWidth)
+            var slice = text.Slice(start, remaining);
+            if (font.MeasureText(slice) <= maxWidth)
             {
-                yield return text[start..];
-                yield break;
+                output.Add(slice.ToString());
+                return;
             }
 
             // Búsqueda binaria para hallar la longitud máxima que cabe sin O(L²) mediciones
@@ -644,13 +636,13 @@ internal static class PdfExporter
             while (lo < hi)
             {
                 var mid = lo + (hi - lo + 1) / 2;
-                if (font.MeasureText(text.AsSpan(start, mid)) <= maxWidth)
+                if (font.MeasureText(text.Slice(start, mid)) <= maxWidth)
                     lo = mid;
                 else
                     hi = mid - 1;
             }
 
-            yield return text.Substring(start, lo);
+            output.Add(text.Slice(start, lo).ToString());
             start += lo;
         }
     }
