@@ -4,6 +4,7 @@ using System.Collections.ObjectModel;
 using System.Globalization;
 using System.IO;
 using System.Linq;
+using System.Runtime.CompilerServices;
 using System.Threading;
 using System.Threading.Tasks;
 using CommunityToolkit.Mvvm.ComponentModel;
@@ -18,7 +19,7 @@ public enum UnsavedChoice { Save, Discard, Cancel }
 /// con sus propios cambios sin guardar. Un clic en "Carpetas" abre una vista previa que no se lista; pasa a
 /// "Archivos" con doble clic o al editarla, y la siguiente vista previa la reemplaza.
 /// </summary>
-public partial class MainViewModel : ObservableObject
+public partial class MainViewModel : ObservableObject, IDisposable
 {
     /// <summary>Carpetas y archivos abiertos del explorador, una ruta por línea.</summary>
     static readonly string ListPath = Path.Combine(
@@ -34,7 +35,7 @@ public partial class MainViewModel : ObservableObject
     readonly Dictionary<string, FsNode> _previewCache = new(PathComparer);
 
     /// <summary>Documento mostrado: uno de <see cref="Files"/> o la vista previa (abierto desde "Carpetas").</summary>
-    FsNode? _active;
+    volatile FsNode? _active;
 
     /// <summary>Archivos abiertos (sección superior del explorador).</summary>
     public ObservableCollection<FsNode> Files { get; } = [];
@@ -50,6 +51,9 @@ public partial class MainViewModel : ObservableObject
 
     /// <summary>Lee bajo demanda el texto actual del editor sin copiarlo en cada pulsación de tecla.</summary>
     public Func<FsNode, string?>? ReadEditorText { get; set; }
+
+    /// <summary>Ejecuta actualizaciones de propiedades observables en el hilo de la interfaz cuando hay ventana activa.</summary>
+    public Action<Action>? DispatchToUi { get; set; }
 
     [ObservableProperty]
     public partial FsNode? SelectedFile { get; set; }
@@ -185,7 +189,12 @@ public partial class MainViewModel : ObservableObject
     public string? DocumentFolder => _active is null || _active.IsUntitled ? null : Path.GetDirectoryName(_active.FullPath);
 
     internal TimeSpan ErrorAutoDismissDelay { get; set; } = TimeSpan.FromSeconds(5);
+    internal TimeSpan ExternalReloadDebounceDelay { get; set; } = TimeSpan.FromMilliseconds(200);
     CancellationTokenSource? _errorTimerCts;
+    CancellationTokenSource? _externalReloadCts;
+    ActiveFileWatcher? _fileWatcher;
+    DateTime? _conflictNotifiedUtc;
+    long _conflictNotifiedLength = -1;
 
     [ObservableProperty]
     public partial string? Error { get; set; }
@@ -219,7 +228,9 @@ public partial class MainViewModel : ObservableObject
         }
     }
 
-    public string Title => FileName is null ? "MD Viewer" : FileName + (IsDirty ? " •" : "");
+    public string Title => FileName is null
+        ? "MD Viewer"
+        : $"{FsNode.StripMdExtension(FileName)}{(IsDirty ? " •" : "")} - MD Viewer";
 
     /// <summary>Algún archivo abierto tiene cambios sin guardar (se pregunta al cerrar la app).</summary>
     public bool HasUnsaved => Files.Any(f => f.IsDirty);
@@ -412,6 +423,7 @@ public partial class MainViewModel : ObservableObject
         {
             if (!Load(node)) return false;
             _active = node;
+            UpdateActiveFileWatch(node);
             FileName = node.Name;
             IsDirty = node.IsDirty;
             IsEditing = node.IsEditing;
@@ -577,6 +589,7 @@ public partial class MainViewModel : ObservableObject
     void CloseDocument()
     {
         _active = null;
+        UpdateActiveFileWatch(null);
         WithoutOpening(() => { SelectedFile = null; SelectedFolderItem = null; });
         FileName = null;
         IsExportOpen = false;
@@ -706,6 +719,7 @@ public partial class MainViewModel : ObservableObject
         }
         node.AssignPath(path);
         UpdateFileStamp(node, path);
+        if (node == _active) UpdateActiveFileWatch(node);
         node.IsDirty = false;
         SaveList();
         Error = null;
@@ -736,7 +750,12 @@ public partial class MainViewModel : ObservableObject
             File.WriteAllText(node.FullPath, text);
             UpdateFileStamp(node, node.FullPath);
             node.IsDirty = false;
-            if (node == _active) IsDirty = false;
+            if (node == _active)
+            {
+                _conflictNotifiedUtc = null;
+                _conflictNotifiedLength = -1;
+                IsDirty = false;
+            }
             Error = null;
             return true;
         }
@@ -762,5 +781,158 @@ public partial class MainViewModel : ObservableObject
         {
             // No es crítico si falla la lectura de metadatos tras guardar
         }
+    }
+
+    // NoInlining evita cargar System.IO.FileSystem.Watcher en el arranque hasta abrir un archivo en disco
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    void UpdateActiveFileWatch(FsNode? node)
+    {
+        CancelCurrentExternalReload();
+        _conflictNotifiedUtc = null;
+        _conflictNotifiedLength = -1;
+
+        if (node is null || node.IsUntitled)
+        {
+            _fileWatcher?.Watch(null);
+            return;
+        }
+
+        _fileWatcher ??= new ActiveFileWatcher(() => ExternalReloadDebounceDelay, OnActiveFileExternallyChanged);
+        _fileWatcher.Watch(node.FullPath);
+    }
+
+    void CancelCurrentExternalReload()
+    {
+        var prev = Interlocked.Exchange(ref _externalReloadCts, null);
+        if (prev is null) return;
+        try { prev.Cancel(); }
+        catch (ObjectDisposedException) { }
+    }
+
+    void OnActiveFileExternallyChanged(string changedPath)
+    {
+        var node = _active;
+        if (node is null || node.IsUntitled || !SameNormalizedPath(node.FullPath, changedPath)) return;
+
+        var cts = new CancellationTokenSource();
+        var prev = Interlocked.Exchange(ref _externalReloadCts, cts);
+        if (prev is not null)
+        {
+            try { prev.Cancel(); }
+            catch (ObjectDisposedException) { }
+        }
+
+        _ = ProcessExternalChangeAsync(node, changedPath, cts);
+    }
+
+    async Task ProcessExternalChangeAsync(FsNode node, string changedPath, CancellationTokenSource cts)
+    {
+        using var _ = cts;
+        var ct = cts.Token;
+
+        try
+        {
+            var info = new FileInfo(changedPath);
+            if (!info.Exists) return;
+
+            var lastWrite = info.LastWriteTimeUtc;
+            var length = info.Length;
+            if (node.LastWriteUtc == lastWrite && node.FileLength == length) return;
+
+            if (node.IsDirty)
+            {
+                if (!ct.IsCancellationRequested)
+                    RunOnUi(() => NotifyExternalConflict(node, changedPath, lastWrite, length));
+                return;
+            }
+
+            var read = await TryReadFileWithRetryAsync(changedPath, ct).ConfigureAwait(false);
+            if (read is null || ct.IsCancellationRequested) return;
+
+            var (text, finalWrite, finalLength) = read.Value;
+            RunOnUi(() => ApplyExternalReload(node, changedPath, text, finalWrite, finalLength));
+        }
+        catch (OperationCanceledException)
+        {
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+        }
+    }
+
+    static async Task<(string Text, DateTime LastWriteUtc, long Length)?> TryReadFileWithRetryAsync(
+        string path, CancellationToken ct)
+    {
+        for (var attempt = 0; attempt < 3; attempt++)
+        {
+            ct.ThrowIfCancellationRequested();
+            if (!File.Exists(path)) return null;
+
+            try
+            {
+                using var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+                using var reader = new StreamReader(fs, detectEncodingFromByteOrderMarks: true);
+                var text = await reader.ReadToEndAsync(ct).ConfigureAwait(false);
+                var info = new FileInfo(path);
+                return (text, info.Exists ? info.LastWriteTimeUtc : DateTime.UtcNow, info.Exists ? info.Length : text.Length);
+            }
+            catch (IOException) when (attempt < 2)
+            {
+                await Task.Delay(60, ct).ConfigureAwait(false);
+            }
+            catch (Exception e) when (e is FileNotFoundException or DirectoryNotFoundException or UnauthorizedAccessException)
+            {
+                return null;
+            }
+        }
+
+        return null;
+    }
+
+    void RunOnUi(Action action)
+    {
+        if (DispatchToUi is { } dispatch) dispatch(action);
+        else action();
+    }
+
+    void NotifyExternalConflict(FsNode node, string changedPath, DateTime lastWrite, long length)
+    {
+        if (node != _active || node.IsUntitled || !SameNormalizedPath(node.FullPath, changedPath) || !node.IsDirty) return;
+        if (_conflictNotifiedUtc == lastWrite && _conflictNotifiedLength == length) return;
+
+        _conflictNotifiedUtc = lastWrite;
+        _conflictNotifiedLength = length;
+        Error = "El archivo cambió en disco. Guarda o cierra sin guardar para ver los cambios externos.";
+    }
+
+    void ApplyExternalReload(FsNode node, string changedPath, string text, DateTime lastWrite, long length)
+    {
+        if (node != _active || node.IsUntitled || !SameNormalizedPath(node.FullPath, changedPath)) return;
+        if (node.IsDirty)
+        {
+            NotifyExternalConflict(node, changedPath, lastWrite, length);
+            return;
+        }
+
+        node.LastWriteUtc = lastWrite;
+        node.FileLength = length;
+        if (string.Equals(node.Content, text, StringComparison.Ordinal)) return;
+
+        node.Content = text;
+        node.HtmlCheckedContent = null;
+        ExternalContentReloaded?.Invoke(node, text);
+        Markdown = text;
+    }
+
+    public void Dispose()
+    {
+        _fileWatcher?.Dispose();
+        _fileWatcher = null;
+
+        _errorTimerCts?.Cancel();
+        _errorTimerCts?.Dispose();
+        _errorTimerCts = null;
+
+        CancelCurrentExternalReload();
     }
 }

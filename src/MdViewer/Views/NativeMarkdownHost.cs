@@ -25,7 +25,7 @@ internal interface INativeMarkdownHost
 {
     Control Control { get; }
     bool IsVisible { get; set; }
-    void SetContent(string markdown, string? assetPathRoot);
+    void SetContent(string markdown, string? assetPathRoot, object? documentKey = null);
     void ApplyWidth(double width);
 }
 
@@ -47,6 +47,8 @@ internal sealed class NativeMarkdownHost : INativeMarkdownHost
         public double AppliedWidth { get; set; }
         public StackPanel? DocumentPanel { get; set; }
         public ScrollViewer? ScrollViewer { get; set; }
+        public WeakReference<object>? DocumentKey { get; set; }
+        public Vector? PendingScrollOffset { get; set; }
         public HashSet<Button> CopyButtons { get; } = [];
         public long LastUsedTick { get; set; }
     }
@@ -198,6 +200,15 @@ internal sealed class NativeMarkdownHost : INativeMarkdownHost
                 Dispatcher.UIThread.Post(() =>
                 {
                     ApplyWidthToSlot(slot, _getWidth());
+                    if (slot.PendingScrollOffset is { } savedOffset)
+                    {
+                        slot.PendingScrollOffset = null;
+                        var sv = GetMainScrollViewer(slot);
+                        if (sv is not null)
+                        {
+                            sv.Offset = savedOffset;
+                        }
+                    }
                     UpdateSlotCopyButtonPositions(slot);
                 }, DispatcherPriority.Loaded);
             }
@@ -208,12 +219,13 @@ internal sealed class NativeMarkdownHost : INativeMarkdownHost
         return slot;
     }
 
-    public void SetContent(string markdown, string? assetPathRoot)
+    public void SetContent(string markdown, string? assetPathRoot, object? documentKey = null)
     {
         var targetWidth = _getWidth();
 
         if (_activeSlot is { } current && SameDocument(current, markdown, assetPathRoot))
         {
+            if (documentKey is not null) current.DocumentKey = new WeakReference<object>(documentKey);
             current.Viewer.IsVisible = true;
             current.LastUsedTick = ++_usageTick;
             ApplyWidthToSlot(current, targetWidth);
@@ -224,14 +236,34 @@ internal sealed class NativeMarkdownHost : INativeMarkdownHost
         var hit = _slots.FirstOrDefault(s => SameDocument(s, markdown, assetPathRoot));
         if (hit is not null)
         {
+            if (documentKey is not null) hit.DocumentKey = new WeakReference<object>(documentKey);
             SwitchActiveSlot(hit);
             ApplyWidthToSlot(hit, targetWidth);
             UpdateSlotCopyButtonPositions(hit);
             return;
         }
 
-        // Selecciona un slot vacío o el menos usado recientemente
-        var target = _slots.FirstOrDefault(s => string.IsNullOrEmpty(s.Markdown))
+        // Si el documento ya tiene un slot (p. ej. recarga externa en vivo), lo reutilizamos preservando el scroll
+        ViewerSlot? sameDocSlot = null;
+        if (documentKey is not null)
+        {
+            sameDocSlot = _slots.FirstOrDefault(s =>
+                s.DocumentKey is { } wr && wr.TryGetTarget(out var k) && ReferenceEquals(k, documentKey));
+        }
+
+        Vector? preservedOffset = null;
+        if (sameDocSlot is not null)
+        {
+            var sv = GetMainScrollViewer(sameDocSlot);
+            if (sv is not null && (sv.Offset.X > 0 || sv.Offset.Y > 0))
+            {
+                preservedOffset = sv.Offset;
+            }
+        }
+
+        // Selecciona el slot del mismo documento, uno vacío o el menos usado recientemente
+        var target = sameDocSlot
+            ?? _slots.FirstOrDefault(s => string.IsNullOrEmpty(s.Markdown))
             ?? (_slots.Count < MaxCachedViewers
                 ? CreateSlot()
                 : _slots.OrderBy(s => s.LastUsedTick).First());
@@ -251,10 +283,24 @@ internal sealed class NativeMarkdownHost : INativeMarkdownHost
         target.DocumentPanel = null;
         target.AppliedWidth = 0;
         target.ScrollViewer = null;
+        target.PendingScrollOffset = preservedOffset;
+        target.DocumentKey = documentKey is not null ? new WeakReference<object>(documentKey) : null;
         target.CopyButtons.Clear();
         target.AssetPathRoot = assetPathRoot;
         target.Markdown = markdown;
         target.Viewer.Markdown = markdown;
+    }
+
+    static ScrollViewer? GetMainScrollViewer(ViewerSlot slot)
+    {
+        if (slot.ScrollViewer is { } cached && cached.IsAttachedToVisualTree())
+            return cached;
+
+        var sv = slot.Viewer.GetVisualDescendants()
+            .OfType<ScrollViewer>()
+            .FirstOrDefault(s => !IsInternalCodeScrollViewer(s));
+        slot.ScrollViewer = sv;
+        return sv;
     }
 
     static bool SameDocument(ViewerSlot slot, string markdown, string? assetPathRoot) =>

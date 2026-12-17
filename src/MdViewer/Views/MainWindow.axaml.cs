@@ -220,7 +220,7 @@ public partial class MainWindow : Window
         if (vm.ShowNativeViewer)
         {
             var viewer = EnsureNativeViewer();
-            viewer.SetContent(vm.NativeMarkdown, vm.DocumentFolder);
+            viewer.SetContent(vm.NativeMarkdown, vm.DocumentFolder, vm.ActiveNode);
             viewer.IsVisible = true;
         }
         else if (_nativeViewer is not null)
@@ -665,6 +665,7 @@ public partial class MainWindow : Window
             _subscribedVm.Files.CollectionChanged -= OnFilesCollectionChanged;
             _subscribedVm.PropertyChanged -= OnVmPropertyChanged;
             _subscribedVm.ReadEditorText = null;
+            _subscribedVm.DispatchToUi = null;
             _subscribedVm = null;
         }
 
@@ -674,9 +675,16 @@ public partial class MainWindow : Window
         vm.AskSavePath = AskSavePathAsync;
         vm.ExternalContentReloaded = (node, text) => _editor?.SyncExternalText(node, text);
         vm.ReadEditorText = node => _editor?.GetNodeText(node);
+        vm.DispatchToUi = action => Dispatcher.UIThread.Post(action, DispatcherPriority.Background);
         vm.Files.CollectionChanged += OnFilesCollectionChanged;
         QueueFilesMinHeight();
         vm.PropertyChanged += OnVmPropertyChanged;
+    }
+
+    protected override void OnClosed(EventArgs e)
+    {
+        base.OnClosed(e);
+        _subscribedVm?.Dispose();
     }
 
     void OnFilesCollectionChanged(object? sender, NotifyCollectionChangedEventArgs e) => QueueFilesMinHeight();

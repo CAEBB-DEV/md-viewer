@@ -1,3 +1,5 @@
+using System;
+using System.Diagnostics;
 using System.IO;
 using System.Linq;
 using System.Threading.Tasks;
@@ -33,7 +35,7 @@ public sealed class ViewModelIntegrationTests
         vm.IsConverterOpen = true;
         Assert.True(vm.ShowNativeViewer);
         Assert.True(vm.IsViewing);
-        Assert.Equal("nota.md •", vm.Title);
+        Assert.Equal("nota • - MD Viewer", vm.Title);
 
         vm.IsExportOpen = true;
         Assert.True(vm.IsExportOpen);
@@ -329,6 +331,134 @@ public sealed class ViewModelIntegrationTests
         await vm.CloseViewCommand.ExecuteAsync(null);
         Assert.False(vm.HasDocument);
         Assert.False(vm.CanSave);
+    }
+
+    [Fact]
+    public async Task MainViewModel_Title_HidesMdExtensionAndAppendsAppName()
+    {
+        using var tmp = new TempDir();
+        var lower = tmp.FilePath("Manual.md");
+        var upper = tmp.FilePath("NOTAS.MD");
+        File.WriteAllText(lower, "# Manual");
+        File.WriteAllText(upper, "# Notas");
+
+        using var vm = new MainViewModel();
+        Assert.Equal("MD Viewer", vm.Title);
+
+        vm.OpenFiles([lower]);
+        Assert.Equal("Manual - MD Viewer", vm.Title);
+
+        vm.MarkNodeDirty(vm.ActiveNode!);
+        Assert.Equal("Manual • - MD Viewer", vm.Title);
+
+        vm.NotifyNodeEdited(vm.ActiveNode!, "# Manual editado");
+        await vm.SaveCommand.ExecuteAsync(null);
+        Assert.Equal("Manual - MD Viewer", vm.Title);
+
+        vm.OpenFiles([upper]);
+        Assert.Equal("NOTAS - MD Viewer", vm.Title);
+
+        await vm.CloseViewCommand.ExecuteAsync(null);
+        await vm.CloseViewCommand.ExecuteAsync(null);
+        Assert.Equal("MD Viewer", vm.Title);
+    }
+
+    [Fact]
+    public async Task MainViewModel_LiveReload_UpdatesContentOnExternalInPlaceAndAtomicWrites()
+    {
+        using var tmp = new TempDir();
+        var file = tmp.FilePath("vivo.md");
+        File.WriteAllText(file, "# Versión 1");
+
+        using var vm = new MainViewModel { ExternalReloadDebounceDelay = TimeSpan.FromMilliseconds(40) };
+        string? reloadedText = null;
+        vm.ExternalContentReloaded = (_, text) => reloadedText = text;
+        vm.OpenFiles([file]);
+
+        // 1. Edición directa en el mismo archivo
+        await Task.Delay(50);
+        File.WriteAllText(file, "# Versión 2 desde fuera");
+        File.SetLastWriteTimeUtc(file, DateTime.UtcNow.AddSeconds(2));
+
+        await WaitUntilAsync(() => vm.Markdown == "# Versión 2 desde fuera");
+        Assert.Equal("# Versión 2 desde fuera", reloadedText);
+        Assert.False(vm.IsDirty);
+
+        // 2. Guardado atómico (archivo temporal + File.Move con sobrescritura)
+        var staging = tmp.FilePath("vivo.md.tmp");
+        File.WriteAllText(staging, "# Versión 3 atómica");
+        File.SetLastWriteTimeUtc(staging, DateTime.UtcNow.AddSeconds(4));
+        File.Move(staging, file, overwrite: true);
+
+        await WaitUntilAsync(() => vm.Markdown == "# Versión 3 atómica");
+        Assert.Equal("# Versión 3 atómica", reloadedText);
+        Assert.False(vm.IsDirty);
+    }
+
+    [Fact]
+    public async Task MainViewModel_LiveReload_PreservesUnsavedEditsAndShowsNotice()
+    {
+        using var tmp = new TempDir();
+        var file = tmp.FilePath("conflicto.md");
+        File.WriteAllText(file, "# Inicial");
+
+        using var vm = new MainViewModel { ExternalReloadDebounceDelay = TimeSpan.FromMilliseconds(40) };
+        vm.OpenFiles([file]);
+        vm.IsEditing = true;
+        vm.NotifyNodeEdited(vm.ActiveNode!, "# Mi edición local");
+
+        await Task.Delay(50);
+        File.WriteAllText(file, "# Edición externa");
+        File.SetLastWriteTimeUtc(file, DateTime.UtcNow.AddSeconds(2));
+
+        await WaitUntilAsync(() => !string.IsNullOrEmpty(vm.Error));
+        Assert.Equal("# Mi edición local", vm.ActiveNode!.Content);
+        Assert.True(vm.IsDirty);
+    }
+
+    [Fact]
+    public async Task MainViewModel_LiveReload_IgnoresSelfSaveAndStopsWhenClosed()
+    {
+        using var tmp = new TempDir();
+        var file = tmp.FilePath("propio.md");
+        File.WriteAllText(file, "# Original");
+
+        using var vm = new MainViewModel { ExternalReloadDebounceDelay = TimeSpan.FromMilliseconds(40) };
+        var reloadCount = 0;
+        vm.ExternalContentReloaded = (_, _) => reloadCount++;
+        vm.OpenFiles([file]);
+
+        vm.IsEditing = true;
+        vm.NotifyNodeEdited(vm.ActiveNode!, "# Guardado interno");
+        vm.IsEditing = false;
+        await vm.SaveCommand.ExecuteAsync(null);
+
+        await Task.Delay(250);
+        Assert.Equal(0, reloadCount);
+        Assert.Equal("# Guardado interno", vm.Markdown);
+
+        await vm.CloseViewCommand.ExecuteAsync(null);
+        Assert.False(vm.HasDocument);
+
+        File.WriteAllText(file, "# Cambio después de cerrar");
+        File.SetLastWriteTimeUtc(file, DateTime.UtcNow.AddSeconds(2));
+        await Task.Delay(250);
+
+        Assert.Equal("", vm.Markdown);
+        Assert.Null(vm.Error);
+    }
+
+    static async Task WaitUntilAsync(Func<bool> condition, int timeoutMs = 2000)
+    {
+        var sw = Stopwatch.StartNew();
+        while (!condition())
+        {
+            if (sw.ElapsedMilliseconds >= timeoutMs)
+            {
+                Assert.True(condition(), $"La condición no se cumplió antes de {timeoutMs} ms.");
+            }
+            await Task.Delay(20);
+        }
     }
 
     static void CreateSimpleDocx(string path, string text)

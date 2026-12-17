@@ -21,10 +21,12 @@ public partial class FsNode : ObservableObject
 
     public string Name { get; private set; }
     /// <summary>Nombre visible en el explorador (sin la extensión .md en archivos).</summary>
-    public string DisplayName =>
-        !IsFolder && Name.Length > 3 && Name.EndsWith(".md", StringComparison.OrdinalIgnoreCase)
-            ? Name[..^3]
-            : Name;
+    public string DisplayName => IsFolder ? Name : StripMdExtension(Name);
+
+    internal static string StripMdExtension(string name) =>
+        name.Length > 3 && name.EndsWith(".md", StringComparison.OrdinalIgnoreCase)
+            ? name[..^3]
+            : name;
     /// <summary>Ruta en disco; vacía en un documento nuevo que aún no se guardó ("Sin título").</summary>
     public string FullPath { get; private set; }
     public bool IsFolder { get; }
