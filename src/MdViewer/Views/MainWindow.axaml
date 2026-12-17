@@ -1,16 +1,24 @@
 <Window xmlns="https://github.com/avaloniaui"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:vm="using:MdViewer.ViewModels"
+        xmlns:chrome="clr-namespace:Avalonia.Controls.Chrome;assembly=Avalonia.Controls"
         xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
         xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
         mc:Ignorable="d" d:DesignWidth="1000" d:DesignHeight="650"
         x:Class="MdViewer.Views.MainWindow"
         x:DataType="vm:MainViewModel"
         Icon="/Assets/app.ico"
-        Title="MD Viewer"
+        Title="{Binding Title}"
         Width="1100" Height="720" MinWidth="360" MinHeight="300"
         WindowState="Maximized"
+        ExtendClientAreaToDecorationsHint="True"
+        ExtendClientAreaTitleBarHeightHint="44"
+        chrome:WindowDrawnDecorations.TitleBarDecorations="MinimizeButton, MaximizeButton, CloseButton"
         DragDrop.AllowDrop="True">
+
+    <Window.Resources>
+        <x:Double x:Key="CaptionButtonHeight">44</x:Double>
+    </Window.Resources>
 
     <Design.DataContext>
         <vm:MainViewModel />
@@ -51,6 +59,16 @@
         </Style>
         <Style Selector="StackPanel.toolbar > ToggleButton:checked Path">
             <Setter Property="Stroke" Value="{DynamicResource ToggleButtonForegroundChecked}" />
+        </Style>
+        <Style Selector="Button.appIconButton">
+            <Setter Property="Width" Value="34" />
+            <Setter Property="Height" Value="32" />
+            <Setter Property="Padding" Value="0" />
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="BorderThickness" Value="0" />
+            <Setter Property="CornerRadius" Value="6" />
+            <Setter Property="HorizontalContentAlignment" Value="Center" />
+            <Setter Property="VerticalContentAlignment" Value="Center" />
         </Style>
 
         <!-- Clic en cualquier parte del encabezado (fuera de los botones) minimiza/expande el panel -->
@@ -196,16 +214,26 @@
         </Style>
     </Window.Styles>
 
-    <DockPanel>
-        <!-- Barra superior -->
-        <Border DockPanel.Dock="Top" Padding="8,6" BorderThickness="0,0,0,1"
-                BorderBrush="{DynamicResource LineBrush}">
-            <Grid ColumnDefinitions="Auto,*,Auto">
-                <Button Content="☰" Click="TogglePane" ToolTip.Tip="Mostrar/ocultar explorador" />
-                <TextBlock Grid.Column="1" Margin="12,0" VerticalAlignment="Center"
-                           Text="{Binding Title}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
+    <DockPanel Name="RootDock">
+        <!-- Barra de título unificada: icono toggle del explorador, título arrastrable, acciones y espacio para botones de ventana -->
+        <Border Name="TitleBarBorder" DockPanel.Dock="Top" Height="44" BorderThickness="0,0,0,1"
+                BorderBrush="{DynamicResource LineBrush}" Background="Transparent"
+                chrome:WindowDecorationProperties.ElementRole="TitleBar">
+            <Grid Name="TitleBarGrid" ColumnDefinitions="Auto,*,Auto,Auto,Auto">
+                <Button Name="AppIconToggle" Classes="appIconButton" Click="TogglePane"
+                        Margin="8,0,0,0" VerticalAlignment="Center"
+                        ToolTip.Tip="Mostrar/ocultar explorador"
+                        AutomationProperties.Name="Mostrar u ocultar explorador"
+                        chrome:WindowDecorationProperties.ElementRole="User">
+                    <Image Source="/Assets/app.ico" Width="20" Height="20"
+                           RenderOptions.BitmapInterpolationMode="HighQuality" />
+                </Button>
+                <TextBlock Grid.Column="1" Margin="10,0,12,0" VerticalAlignment="Center"
+                           Text="{Binding Title}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"
+                           IsHitTestVisible="False" />
                 <!-- Solo iconos: importar, exportar, editar, guardar, cerrar documento, tema y acerca de -->
-                <StackPanel Grid.Column="2" Classes="toolbar" Orientation="Horizontal" Spacing="6">
+                <StackPanel Grid.Column="2" Classes="toolbar" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center"
+                            chrome:WindowDecorationProperties.ElementRole="User">
                     <ToggleButton IsChecked="{Binding IsConverterOpen}"
                                   IsEnabled="{Binding !Converter.IsConverting}"
                                   ToolTip.Tip="Importar documentos a Markdown (Ctrl+I)"
@@ -242,13 +270,12 @@
                         <Path Data="M8,1.25 A6.75,6.75 0 1 1 7.99,1.25 Z M8,7.2 V11.6 M8,4.6 V4.7" />
                     </Button>
                 </StackPanel>
+                <Border Name="CaptionSeparator" Grid.Column="3" Width="1" Height="18" Margin="8,0,4,0"
+                        VerticalAlignment="Center" Background="{DynamicResource LineBrush}"
+                        IsVisible="False" IsHitTestVisible="False" />
+                <Border Name="CaptionButtonsSpacer" Grid.Column="4" Width="0" IsHitTestVisible="False" />
             </Grid>
         </Border>
-
-        <!-- Mensaje de error -->
-        <TextBlock DockPanel.Dock="Top" Padding="12,6" Foreground="#E5484D" TextWrapping="Wrap"
-                   Text="{Binding Error}"
-                   IsVisible="{Binding Error, Converter={x:Static ObjectConverters.IsNotNull}}" />
 
         <SplitView Name="Split" IsPaneOpen="True" DisplayMode="Inline" OpenPaneLength="400"
                    PaneBackground="{Binding $parent[Window].Background}">
@@ -324,24 +351,32 @@
                 </Grid>
             </SplitView.Pane>
 
-            <!-- Contenido: visor/editor en el área principal; paneles de importar y exportar acoplados a la derecha -->
+            <!-- Contenido: barra inferior a todo lo ancho a la derecha; paneles importar/exportar sobre ella; visor/editor al centro -->
             <DockPanel Margin="0,6,6,6">
-                <!-- Paneles verticales derechos bajo demanda (se instancian la primera vez que se abren) -->
-                <Panel Name="ConverterHost" DockPanel.Dock="Right" IsVisible="{Binding IsConverterOpen}" />
-                <Panel Name="ExportHost" DockPanel.Dock="Right" IsVisible="{Binding IsExportOpen}" />
+                <!-- Barra inferior siempre visible y extendida hasta el borde derecho (cambia contenido según el estado) -->
+                <Border DockPanel.Dock="Bottom" Classes="panel" Margin="0,6,0,0" Padding="10,0" Height="36">
+                    <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="12">
+                        <Panel Grid.Column="0" VerticalAlignment="Center">
+                            <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center" TextElement.FontSize="11"
+                                        IsVisible="{Binding IsViewing}">
+                                <Button Content="Copiar Contenido MD" Padding="8,2" FontSize="11"
+                                        Click="CopyMarkdownClick"
+                                        ToolTip.Tip="Copia al portapapeles el contenido en texto Markdown del archivo" />
+                                <TextBlock Text="{Binding CharacterSummary}" VerticalAlignment="Center" Opacity="0.7"
+                                           TextTrimming="CharacterEllipsis" />
+                            </StackPanel>
+                            <TextBlock Text="Modo edición" FontSize="11" Opacity="0.7" VerticalAlignment="Center"
+                                       IsVisible="{Binding ShowEditor}" />
+                        </Panel>
 
-                <!-- Barra inferior: botón copiar, cantidad de caracteres y ancho de lectura. Solo en el área del visor -->
-                <Border DockPanel.Dock="Bottom" Classes="panel" Margin="0,6,0,0" Padding="10,0"
-                        IsVisible="{Binding IsViewing}">
-                    <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
-                        <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center" TextElement.FontSize="11">
-                            <Button Content="Copiar Contenido MD" Padding="8,2" FontSize="11"
-                                    Click="CopyMarkdownClick"
-                                    ToolTip.Tip="Copia al portapapeles el contenido en texto Markdown del archivo" />
-                            <TextBlock Text="{Binding CharacterSummary}" VerticalAlignment="Center" Opacity="0.7"
-                                       TextTrimming="CharacterEllipsis" />
-                        </StackPanel>
-                        <StackPanel Grid.Column="1" Orientation="Horizontal" HorizontalAlignment="Right" Spacing="8" TextElement.FontSize="11">
+                        <TextBlock Grid.Column="1" Text="{Binding Error}" FontSize="13" Foreground="#E5484D"
+                                   VerticalAlignment="Center" TextTrimming="CharacterEllipsis"
+                                   ToolTip.Tip="{Binding Error}"
+                                   IsVisible="{Binding Error, Converter={x:Static ObjectConverters.IsNotNull}}" />
+
+                        <StackPanel Grid.Column="2" Orientation="Horizontal" HorizontalAlignment="Right" Spacing="8"
+                                    VerticalAlignment="Center" TextElement.FontSize="11"
+                                    IsVisible="{Binding IsViewing}">
                             <TextBlock Text="Ancho de lectura" VerticalAlignment="Center" Opacity="0.7" />
                             <!-- Slider de Fluent a escala 0,75 para que la barra quede baja sin recortarlo -->
                             <LayoutTransformControl VerticalAlignment="Center">
@@ -365,7 +400,21 @@
                     </Grid>
                 </Border>
 
-                <Border Classes="panel">
+                <!-- Paneles verticales derechos bajo demanda con animación de apertura/cierre igual al explorador -->
+                <SplitView Name="RightSplit"
+                           PanePlacement="Right"
+                           DisplayMode="Inline"
+                           OpenPaneLength="310"
+                           IsPaneOpen="{Binding IsRightPanelOpen, Mode=OneWay}"
+                           PaneBackground="{Binding $parent[Window].Background}">
+                    <SplitView.Pane>
+                        <Panel>
+                            <Panel Name="ConverterHost" IsVisible="False" />
+                            <Panel Name="ExportHost" IsVisible="False" />
+                        </Panel>
+                    </SplitView.Pane>
+
+                    <Border Classes="panel">
                     <Panel>
                         <Panel.Resources>
                             <x:Double x:Key="ScrollBarSize">18</x:Double>
@@ -409,6 +458,7 @@
                         <Panel Name="EditorHost" />
                     </Panel>
                 </Border>
+                </SplitView>
             </DockPanel>
         </SplitView>
     </DockPanel>

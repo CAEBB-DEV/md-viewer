@@ -217,6 +217,77 @@ public sealed class ViewModelIntegrationTests
         Assert.Equal("# Editado diferido", vm.Markdown);
     }
 
+    [Fact]
+    public void MainWindow_ComputeTitleBarLayout_ReservesCaptionAreaAndSeparatorProperly()
+    {
+        var desktopExtended = Views.MainWindow.ComputeTitleBarLayout(
+            isExtended: true,
+            isMacOs: false,
+            isFullScreen: false,
+            decorationMargin: new Avalonia.Thickness(0, 44, 135, 0),
+            captionButtonWidth: 45);
+        Assert.Equal((0d, 135d, true), desktopExtended);
+
+        var notExtended = Views.MainWindow.ComputeTitleBarLayout(
+            isExtended: false,
+            isMacOs: false,
+            isFullScreen: false,
+            decorationMargin: default,
+            captionButtonWidth: 45);
+        Assert.Equal((0d, 0d, false), notExtended);
+
+        var macWindowed = Views.MainWindow.ComputeTitleBarLayout(
+            isExtended: true,
+            isMacOs: true,
+            isFullScreen: false,
+            decorationMargin: new Avalonia.Thickness(78, 44, 0, 0),
+            captionButtonWidth: 45);
+        Assert.Equal((78d, 0d, false), macWindowed);
+
+        var macFullScreen = Views.MainWindow.ComputeTitleBarLayout(
+            isExtended: true,
+            isMacOs: true,
+            isFullScreen: true,
+            decorationMargin: default,
+            captionButtonWidth: 45);
+        Assert.Equal((0d, 0d, false), macFullScreen);
+    }
+
+    [Fact]
+    public async Task MainViewModel_Error_AutoDismissesAfterDelayAndResetsOnNewError()
+    {
+        var vm = new MainViewModel { ErrorAutoDismissDelay = System.TimeSpan.FromMilliseconds(80) };
+
+        vm.Error = "Primer aviso";
+        await Task.Delay(45);
+        vm.Error = "Segundo aviso";
+        await Task.Delay(50);
+
+        // El temporizador del primer aviso fue cancelado: el segundo sigue visible
+        Assert.Equal("Segundo aviso", vm.Error);
+
+        await Task.Delay(70);
+        Assert.Null(vm.Error);
+    }
+
+    [Fact]
+    public void MainViewModel_IsRightPanelOpen_TracksImportAndExport()
+    {
+        var vm = new MainViewModel();
+        Assert.False(vm.IsRightPanelOpen);
+
+        vm.IsConverterOpen = true;
+        Assert.True(vm.IsRightPanelOpen);
+
+        vm.OpenGeneratedDocument("nota.md", "# Hola");
+        vm.IsExportOpen = true;
+        Assert.True(vm.IsRightPanelOpen);
+        Assert.False(vm.IsConverterOpen);
+
+        vm.IsExportOpen = false;
+        Assert.False(vm.IsRightPanelOpen);
+    }
+
     static void CreateSimpleDocx(string path, string text)
     {
         using var doc = WordprocessingDocument.Create(path, WordprocessingDocumentType.Document);

@@ -4,6 +4,7 @@ using System.Collections.ObjectModel;
 using System.Globalization;
 using System.IO;
 using System.Linq;
+using System.Threading;
 using System.Threading.Tasks;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
@@ -98,6 +99,7 @@ public partial class MainViewModel : ObservableObject
 
     /// <summary>Panel vertical derecho de importación de documentos a Markdown.</summary>
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IsRightPanelOpen))]
     public partial bool IsConverterOpen { get; set; }
 
     /// <summary>Conversor en línea de PDF/Office a Markdown.</summary>
@@ -105,7 +107,10 @@ public partial class MainViewModel : ObservableObject
 
     /// <summary>Panel vertical derecho para exportar el documento abierto a otros formatos.</summary>
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IsRightPanelOpen))]
     public partial bool IsExportOpen { get; set; }
+
+    public bool IsRightPanelOpen => IsConverterOpen || IsExportOpen;
 
     public ExportViewModel Exporter { get; } = new();
 
@@ -179,8 +184,40 @@ public partial class MainViewModel : ObservableObject
     /// <summary>Carpeta del archivo abierto: base para las imágenes con ruta relativa (logo.png, docs/captura.png).</summary>
     public string? DocumentFolder => _active is null || _active.IsUntitled ? null : Path.GetDirectoryName(_active.FullPath);
 
+    internal TimeSpan ErrorAutoDismissDelay { get; set; } = TimeSpan.FromSeconds(5);
+    CancellationTokenSource? _errorTimerCts;
+
     [ObservableProperty]
     public partial string? Error { get; set; }
+
+    partial void OnErrorChanged(string? value)
+    {
+        _errorTimerCts?.Cancel();
+        _errorTimerCts?.Dispose();
+        _errorTimerCts = null;
+
+        if (string.IsNullOrEmpty(value) || ErrorAutoDismissDelay <= TimeSpan.Zero) return;
+
+        var cts = _errorTimerCts = new CancellationTokenSource();
+        _ = AutoDismissErrorAsync(value, cts.Token);
+    }
+
+    async Task AutoDismissErrorAsync(string expectedError, CancellationToken ct)
+    {
+        try
+        {
+            await Task.Delay(ErrorAutoDismissDelay, ct);
+        }
+        catch (OperationCanceledException)
+        {
+            return;
+        }
+
+        if (ReferenceEquals(Error, expectedError))
+        {
+            Error = null;
+        }
+    }
 
     public string Title => FileName is null ? "MD Viewer" : FileName + (IsDirty ? " •" : "");
 

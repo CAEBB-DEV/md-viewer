@@ -58,8 +58,10 @@ public partial class MainWindow : Window
         InitializeComponent();
 
         ActualThemeVariantChanged += (_, _) => OnThemeChanged();
+        Opened += (_, _) => UpdateChromeMetrics();
         ApplyExplorerLayout();
         ShowWidth();
+        UpdateChromeMetrics();
 
         // Ctrl+O / Ctrl+N / Ctrl+I: atajos de abrir, crear y convertir
         KeyBindings.Add(new KeyBinding
@@ -178,7 +180,12 @@ public partial class MainWindow : Window
     void UpdateConverterPanel()
     {
         if (DataContext is not MainViewModel vm) return;
-        if (vm.IsConverterOpen) EnsureConverterPanel();
+        if (vm.IsConverterOpen)
+        {
+            EnsureConverterPanel();
+            ConverterHost.IsVisible = true;
+            ExportHost.IsVisible = false;
+        }
     }
 
     [MethodImpl(MethodImplOptions.NoInlining)]
@@ -192,7 +199,12 @@ public partial class MainWindow : Window
     void UpdateExportPanel()
     {
         if (DataContext is not MainViewModel vm) return;
-        if (vm.IsExportOpen) EnsureExportPanel();
+        if (vm.IsExportOpen)
+        {
+            EnsureExportPanel();
+            ExportHost.IsVisible = true;
+            ConverterHost.IsVisible = false;
+        }
     }
 
     // Coalesce múltiples PropertyChanged durante Activate() en una sola actualización del visor/editor
@@ -309,6 +321,58 @@ public partial class MainWindow : Window
         base.OnPropertyChanged(change);
         if (change.Property == WindowStateProperty && change.GetNewValue<WindowState>() is var state and not WindowState.Minimized)
             _restoreState = state;
+
+        if (change.Property == OffScreenMarginProperty
+            || change.Property == WindowDecorationMarginProperty
+            || change.Property == IsExtendedIntoWindowDecorationsProperty
+            || change.Property == WindowStateProperty)
+        {
+            UpdateChromeMetrics();
+        }
+    }
+
+    internal static (double LeftInset, double RightInset, bool ShowSeparator) ComputeTitleBarLayout(
+        bool isExtended,
+        bool isMacOs,
+        bool isFullScreen,
+        Thickness decorationMargin,
+        double captionButtonWidth)
+    {
+        if (!isExtended) return (0, 0, false);
+
+        if (isMacOs)
+        {
+            var left = isFullScreen ? 0 : Math.Max(decorationMargin.Left, 78);
+            return (left, 0, false);
+        }
+
+        var right = Math.Max(decorationMargin.Right, captionButtonWidth * 3);
+        return (0, right, true);
+    }
+
+    void UpdateChromeMetrics()
+    {
+        if (RootDock is null) return;
+
+        RootDock.Margin = OffScreenMargin;
+
+        var buttonWidth = this.TryFindResource("CaptionButtonWidth", ActualThemeVariant, out var res) && res is double w && w > 0
+            ? w
+            : 45.0;
+
+        var (leftInset, rightInset, showSeparator) = ComputeTitleBarLayout(
+            IsExtendedIntoWindowDecorations,
+            OperatingSystem.IsMacOS(),
+            WindowState == WindowState.FullScreen,
+            WindowDecorationMargin,
+            buttonWidth);
+
+        CaptionButtonsSpacer.Width = rightInset;
+        CaptionSeparator.IsVisible = showSeparator;
+        TitleBarGrid.Margin = new Thickness(leftInset, 0, showSeparator ? 0 : 8, 0);
+        TitleBarBorder.Height = IsExtendedIntoWindowDecorations && WindowDecorationMargin.Top > 44
+            ? WindowDecorationMargin.Top
+            : 44;
     }
 
     void ToggleTheme(object? sender, RoutedEventArgs e) =>
